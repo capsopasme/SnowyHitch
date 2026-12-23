@@ -70,7 +70,7 @@ final class Camera {
             zoom = smoothDamp(zoom, Math.max(0.72f, tz), zv, 0.34f, dt);
 
             double gap = p.x - w.ax;
-            float ta = title ? 0.28f : 0.255f + 0.15f * clamp((float) ((950 - gap) / 600), 0, 1);
+            float ta = title ? 0.36f : 0.255f + 0.15f * clamp((float) ((950 - gap) / 600), 0, 1);
             if (!w.over) anchor = smoothDamp(anchor, ta, av, 0.55f, dt);
             float a = (speed - lastSpeed) / dt;
             lastSpeed = speed;
