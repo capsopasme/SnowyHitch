@@ -428,6 +428,7 @@ final class HeroRig {
         float wy = -c.vy * 0.62f + (c.state == IDLE ? -34 : 0);
         float slope = (float) Math.tan(c.slope);
         float ca = (torsoA - (float) Math.toRadians(10)) * 0.42f + spin;
+        boolean tidy = c.state != FLIP;
         float bxs = neck[0] - 4, bys = neck[1] + 6;
         rotate(bxs, bys, spin);
         // 跑步的上下颠簸只传一小半给披风，否则步频会把布抽得乱抖
@@ -439,13 +440,13 @@ final class HeroRig {
         float sx = hangX - rx, sy = hangY - ry;
         rx = hangX;
         ry = hangY;
-        cape.update(dt, rx, ry, ca, wx, wy, jx * 0.28f, jy * 0.4f, c.floor, slope, breath, t);
+        cape.update(dt, rx, ry, ca, wx, wy, jx * 0.28f, jy * 0.4f, c.floor, slope, breath, t, tidy);
         rotate(neck[0] - 1, neck[1] + 5, spin);
         rx += sx;
         ry += sy;
-        capeF.update(dt, rx, ry, ca + 0.12f, wx * 0.92f, wy - 40, jx * 0.32f, jy * 0.45f, c.floor, slope, breath, t + 5);
+        capeF.update(dt, rx, ry, ca + 0.12f, wx * 0.92f, wy - 40, jx * 0.32f, jy * 0.45f, c.floor, slope, breath, t + 5, tidy);
         rotate(show[HX] + 4, show[HY] + dip * 0.8f - 5, spin);
-        robe.update(dt, rx, ry, (float) Math.toRadians(16) + spin, wx * 0.8f, wy, jx * 0.5f, jy * 0.4f, c.floor, slope, breath * 0.6f, t + 9);
+        robe.update(dt, rx, ry, (float) Math.toRadians(16) + spin, wx * 0.8f, wy, jx * 0.5f, jy * 0.4f, c.floor, slope, breath * 0.6f, t + 9, false);
     }
 
     private final float[] held = new float[N], show = new float[N];

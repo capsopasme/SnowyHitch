@@ -77,9 +77,10 @@ final class Cloth {
      * @param jx,jy  角色速度突变带来的惯性（单位/秒，瞬时）
      * @param floor  地面在角色坐标里的 y，slope 为斜率
      * @param swell  呼吸带来的鼓起（-1~1）
+     * @param behind 只许飘在身后，不许翻到身前（翻跟头时除外）
      */
     void update(float dt, float ax, float ay, float rot, float wx, float wy, float jx, float jy, float floor,
-                float slope, float swell, float time) {
+                float slope, float swell, float time, boolean behind) {
         float c = (float) Math.cos(rot), s = (float) Math.sin(rot);
         if (fresh) {
             fresh = false;
@@ -91,7 +92,7 @@ final class Cloth {
         }
         float wind = (float) Math.sqrt(wx * wx + wy * wy);
         phase += dt * (3.2f + Math.min(wind, 900) * 0.027f);
-        int sub = Math.max(1, Math.min(6, (int) Math.ceil(dt / 0.0045f)));
+        int sub = Math.max(1, Math.min(12, (int) Math.ceil(dt / 0.0045f)));
         float h = dt / sub;
         float kd = 1 - (float) Math.exp(-drag * h);
         for (int q = 0; q < sub; q++) {
@@ -179,6 +180,10 @@ final class Cloth {
                     int k = from[st] + i;
                     float g = floor + slope * x[k] - 2;
                     if (y[k] > g) y[k] += (g - y[k]) * 0.7f;
+                    if (behind) {
+                        float lim = ax - 6 * (i - 1);
+                        if (x[k] > lim) x[k] += (lim - x[k]) * 0.35f;
+                    }
                     vx[k] = clamp((x[k] - ox[k]) / h, 2600);
                     vy[k] = clamp((y[k] - oy[k]) / h, 2600);
                 }
