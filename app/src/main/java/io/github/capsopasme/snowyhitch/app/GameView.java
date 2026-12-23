@@ -24,14 +24,14 @@ import io.github.capsopasme.snowyhitch.game.Tex;
 
 /**
  * 画面与主循环：每个垂直同步推进一次逻辑并重画；暂停页静止后停止调度。
- * 启动时笔墨素材在后台线程里画好，期间显示一张宣纸。
+ * 启动时素材在后台线程里解码，期间显示一张空的方格纸。
  */
 final class GameView extends View implements Choreographer.FrameCallback {
     private static final String TAG = "SnowyHitch";
 
     private final CanvasGfx gfx;
     private final Paint loading = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private Game game; // 素材画好之前为 null
+    private Game game; // 素材准备好之前为 null
     private float scale = 1.5f;
     private long last, lastDraw, statSince;
     private float worst;
@@ -40,9 +40,7 @@ final class GameView extends View implements Choreographer.FrameCallback {
 
     GameView(Context ctx, Prefs prefs, Audio audio) {
         super(ctx);
-        gfx = new CanvasGfx(ctx.getAssets());
-        loading.setColor(0xFF23242B);
-        loading.setTextAlign(Paint.Align.CENTER);
+        gfx = new CanvasGfx();
         Haptics haptics = new Haptics(ctx);
         long start = SystemClock.uptimeMillis();
         AssetManager app = ctx.getAssets();
@@ -50,7 +48,7 @@ final class GameView extends View implements Choreographer.FrameCallback {
             Assets assets = Assets.bake(name -> load(app, name));
             Log.i(TAG, "素材生成用时 " + (SystemClock.uptimeMillis() - start) + " ms");
             post(() -> ready(prefs, audio, haptics, assets));
-        }, "ink").start();
+        }, "art").start();
     }
 
     /** 解码 assets/art/ 里的一张贴图 */
@@ -81,9 +79,8 @@ final class GameView extends View implements Choreographer.FrameCallback {
             }
 
             @Override
-            public void loops(float ski, float rumble) {
-                boolean on = game != null && game.sfxOn;
-                audio.loops(on ? ski : 0, on ? rumble : 0);
+            public void loop(float ski) {
+                audio.loop(game != null && game.sfxOn ? ski : 0);
             }
 
             @Override
@@ -194,9 +191,11 @@ final class GameView extends View implements Choreographer.FrameCallback {
     @Override
     protected void onDraw(Canvas canvas) {
         if (game == null) {
-            canvas.drawColor(0xFFF3ECDF);
-            loading.setTextSize(getHeight() * 0.05f);
-            canvas.drawText("研墨中…", getWidth() / 2f, getHeight() / 2f, loading);
+            canvas.drawColor(0xFFF7F4E1);
+            loading.setColor(0xFFCFE3E1);
+            float cell = 45 * scale;
+            for (float x = 0; x < getWidth(); x += cell) canvas.drawRect(x, 0, x + 1.7f * scale, getHeight(), loading);
+            for (float y = 0; y < getHeight(); y += cell) canvas.drawRect(0, y, getWidth(), y + 1.7f * scale, loading);
             return;
         }
         measure();
@@ -214,18 +213,25 @@ final class GameView extends View implements Choreographer.FrameCallback {
     @Override
     public boolean onTouchEvent(MotionEvent e) {
         if (game == null) return true;
+        int i = e.getActionIndex();
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
-                requestUnbufferedDispatch(e);
+                requestUnbufferedDispatch(e); // 触点一到就送，不等下一帧，手势更跟手
                 // fall through
-            case MotionEvent.ACTION_POINTER_DOWN: {
-                int i = e.getActionIndex();
-                game.down(e.getX(i) / scale, e.getY(i) / scale);
+            case MotionEvent.ACTION_POINTER_DOWN:
+                game.down(e.getPointerId(i), e.getX(i) / scale, e.getY(i) / scale);
                 break;
-            }
+            case MotionEvent.ACTION_MOVE:
+                for (int k = 0; k < e.getPointerCount(); k++) {
+                    game.move(e.getPointerId(k), e.getX(k) / scale, e.getY(k) / scale);
+                }
+                break;
+            case MotionEvent.ACTION_POINTER_UP:
             case MotionEvent.ACTION_UP:
+                game.up(e.getPointerId(i), e.getX(i) / scale, e.getY(i) / scale);
+                break;
             case MotionEvent.ACTION_CANCEL:
-                game.up();
+                game.cancel();
                 break;
             default:
                 return true;

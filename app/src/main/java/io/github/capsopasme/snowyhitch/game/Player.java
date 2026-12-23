@@ -2,33 +2,35 @@ package io.github.capsopasme.snowyhitch.game;
 
 public final class Player {
     public static final int NONE = 0, YAK = 1, HARE = 2, WOK = 3, KITE = 4;
-    public static final String[] MOUNT_NAMES = {"", "大牦牛", "雪团兔", "老铁锅", "沙燕风筝"};
-    public static final String[] MOUNT_HINTS = {"", "按住震地", "空中还能点两下", "按住打旋", "按住上升"};
-    public static final float[] MOUNT_TIME = {0, 16, 15, 11, 8.5f};
+    public static final float[] MOUNT_TIME = {0, 14, 14, 11, 9};
+    public static final int HP = 3;
 
     public double x, y, vx, vy;
     public double speed;            // 贴地时沿坡速度
     public boolean grounded;
-    public Entity roof;             // 站在哪座小木屋顶上
+    public Entity roof;             // 站在哪座屋顶或浮板上
     public Entity line;             // 正在哪根彩旗索上滑
 
     public double ang;              // 身体朝向（弧度，顺时针为正）
-    public double angVel;
-    public double spun;             // 本次腾空累计转过的角度
-    public double wokSpin;          // 铁锅平转角度
     public double airTime;
     public double sinceGround;      // 离地多久（土狼时间）
 
-    public float tumble;            // 摔倒剩余时间
+    public int hp;
     public float invuln;
-    public float slowT;             // 摔倒后减速的缓冲时间
-    public double slowTo;
+    public float hurtT = 9;         // 上次受伤过去多久
+    public float slideT;            // 滑铲剩余时间
+    public float flipT = 9;         // 二段跳翻身计时
+    public int swing = -1;          // 斩击招式
+    public float swingT = 9;
+    public int swings;              // 这一轮连到第几下
+    public boolean diving;          // 空中下劈
+    public int airJumps;
+    public float quakeT;            // 牦牛震地冷却
+    public double aim;              // 风筝目标高度（离地）
+
     public int mount;
     public float mountT;
-    public int airJumps;
-    public boolean stomping;
-    public boolean softLanding;     // 下一次落地不判摔（风筝结束、被救起）
-    public float squash;            // 落地压缩动画
+    public double wokSpin;
     public float stride;            // 坐骑步态相位
 
     void reset() {
@@ -38,12 +40,31 @@ public final class Player {
         grounded = true;
         roof = null;
         line = null;
-        ang = angVel = spun = wokSpin = airTime = sinceGround = 0;
-        tumble = invuln = mountT = squash = stride = slowT = 0;
-        slowTo = 0;
+        ang = airTime = sinceGround = wokSpin = 0;
+        hp = HP;
+        invuln = slideT = mountT = stride = quakeT = 0;
+        hurtT = flipT = swingT = 9;
+        swing = -1;
+        swings = 0;
+        diving = false;
+        airJumps = 1;
         mount = NONE;
-        airJumps = 0;
-        stomping = false;
-        softLanding = false;
+        aim = 220;
+    }
+
+    /** 判定框的高度 */
+    double tall() {
+        if (mount == YAK) return 120;
+        if (mount == HARE) return slideT > 0 ? 50 : 104;
+        if (mount == WOK) return 100;
+        return slideT > 0 ? 36 : 90;
+    }
+
+    double half() {
+        return mount == YAK ? 48 : mount == WOK ? 42 : mount == HARE ? 34 : 16;
+    }
+
+    public boolean sliding() {
+        return slideT > 0 && grounded;
     }
 }

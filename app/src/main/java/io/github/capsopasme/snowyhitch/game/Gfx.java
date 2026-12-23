@@ -37,11 +37,17 @@ public interface Gfx {
     /** 带顶点色的三角带，xy 依次为 x0,y0,x1,y1…，n 为顶点数 */
     void strip(float[] xy, int[] colors, int n);
 
-    /** 用 {@link Shaders} 里的着色器填充矩形（clip 非空时填充该路径），u 为浮点参数 */
-    void effect(int shader, Shape clip, float l, float t, float r, float b, float[] u, Tex noise);
+    /**
+     * 用 {@link Shaders} 里的着色器填充矩形（clip 非空时填充该路径），u 为浮点参数。
+     * field 是每帧改写的数据贴图，不用时传 null
+     */
+    void effect(int shader, Shape clip, float l, float t, float r, float b, float[] u, Tex noise, Tex field);
 
-    /** 整屏正片叠底一层宣纸纹理 */
-    void grain(Tex paper, float w, float h);
+    /** 上下渐变填充路径：y0 处为 top 色，y1 处为 low 色 */
+    void fillGrad(Shape s, float y0, float y1, int top, int low);
+
+    /** 粗描边的渐变大字（标题、连击数）。y 是基线 */
+    void logo(String s, float x, float y, float size, int top, int low, int edge, float width, int align);
 
     /** y 是文字基线 */
     void text(String s, float x, float y, float size, int color, int align, boolean bold);

@@ -12,12 +12,12 @@ ART_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../app/sr
 
 
 def load_face(bold):
-    path = FONT_DIR + ("NotoSerifCJK-Bold.ttc" if bold else "NotoSerifCJK-Regular.ttc")
+    path = FONT_DIR + ("NotoSansCJK-Bold.ttc" if bold else "NotoSansCJK-Regular.ttc")
     for index in range(8):
         face = skia.Typeface.MakeFromFile(path, index)
         if face and face.getFamilyName().endswith("SC"):
             return face
-    return skia.Typeface("serif", skia.FontStyle.Bold() if bold else skia.FontStyle.Normal())
+    return skia.Typeface("sans", skia.FontStyle.Bold() if bold else skia.FontStyle.Normal())
 
 
 class Reader:
@@ -157,20 +157,44 @@ def main():
             if tid not in shaders:
                 shaders[tid] = images[tid][0].makeShader(skia.TileMode.kRepeat, skia.TileMode.kRepeat,
                                                          skia.SamplingOptions(skia.FilterMode.kLinear))
-            sh = effects[sid].makeShader(skia.Data.MakeWithCopy(u.tobytes()), shaders[tid], 1)
+            fid = r.i32()
+            kids = [shaders[tid]]
+            if fid >= 0:
+                kids.append(images[fid][0].makeShader(skia.TileMode.kClamp, skia.TileMode.kClamp,
+                                                      skia.SamplingOptions(skia.FilterMode.kLinear)))
+            data = skia.Data.MakeWithCopy(u.tobytes())
+            if len(kids) == 1:
+                sh = effects[sid].makeShader(data, kids[0], 1)
+            else:  # span 只是指针，vector 要留着引用
+                hold = skia.VectorRuntimeEffectChildPtr([skia.RuntimeEffectChildPtr(k) for k in kids])
+                sh = effects[sid].makeShader(data, skia.SpanRuntimeEffectChildPtr(hold))
             p = skia.Paint(AntiAlias=True, Shader=sh)
             if path is None:
                 canvas.drawRect(skia.Rect(l, t, rr, b), p)
             else:
                 canvas.drawPath(path, p)
         elif op == 15:
-            tid = r.i32()
-            w, h = r.f(2)
-            sh = images[tid][0].makeShader(skia.TileMode.kRepeat, skia.TileMode.kRepeat,
-                                           skia.SamplingOptions(skia.FilterMode.kLinear))
-            p = skia.Paint(Shader=sh)
-            p.setBlendMode(skia.BlendMode.kMultiply)
-            canvas.drawRect(skia.Rect(0, 0, w, h), p)
+            path = path_of(r)
+            y0, y1 = r.f(2)
+            c0, c1 = r.color(), r.color()
+            p = skia.Paint(AntiAlias=True, Shader=skia.GradientShader.MakeLinear(
+                [skia.Point(0, y0), skia.Point(0, y1)], [c0, c1]))
+            canvas.drawPath(path, p)
+        elif op == 17:
+            s = r.text()
+            x, y, size = r.f(3)
+            c0, c1, edge = r.color(), r.color(), r.color()
+            width = r.f()
+            align = r.u8()
+            font = skia.Font(faces[1], size)
+            adv = font.measureText(s)
+            x -= adv / 2 if align == 1 else adv if align == 2 else 0
+            p = paint(edge, Style=skia.Paint.kStroke_Style, StrokeWidth=width)
+            p.setStrokeJoin(skia.Paint.kRound_Join)
+            canvas.drawString(s, x, y, font, p)
+            p = skia.Paint(AntiAlias=True, Shader=skia.GradientShader.MakeLinear(
+                [skia.Point(0, y - size * 0.86), skia.Point(0, y + size * 0.08)], [c0, c1]))
+            canvas.drawString(s, x, y, font, p)
         elif op == 16:
             s = r.text()
             x, y, size = r.f(3)
@@ -192,6 +216,7 @@ def main():
                 rgba = np.ascontiguousarray(a[..., [1, 2, 3, 0]])
                 img = skia.Image.fromarray(rgba, colorType=skia.kRGBA_8888_ColorType, alphaType=skia.kUnpremul_AlphaType)
             images[tid] = (img.withDefaultMipmaps(), mono)
+            shaders.pop(tid, None)
         elif op == 20:
             tid = r.i32()
             img = skia.Image.open(os.path.join(ART_DIR, r.text() + ".webp"))
@@ -216,6 +241,8 @@ def main():
         elif op == 19:
             sid = r.u8()
             effects[sid] = skia.RuntimeEffect.MakeForShader(r.text())
+            if effects[sid] is None:
+                raise SystemExit("着色器 %d 编译失败" % sid)
         else:
             raise SystemExit("未知指令 %d @%d" % (op, r.p))
 

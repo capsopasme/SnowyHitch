@@ -6,7 +6,7 @@ import numpy as np
 
 SR = 32000
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'app', 'src', 'main', 'res', 'raw')
-rng = np.random.default_rng(20261223)
+rng = np.random.default_rng(20261223)  # 固定种子：每次生成的结果一致
 
 
 def T(sec):
@@ -167,19 +167,39 @@ def music():
 
 
 # ------------------------------------------------------------------ 音效
+def slash(sec, f0, f1, bright):
+    """一记破风：带通噪声扫频，前沿很陡"""
+    n = int(SR * sec)
+    x = highpass(lowpass(noise(sec), bright), 700)
+    e = np.linspace(0, 1, n)
+    e = np.where(e < 0.16, (e / 0.16) ** 2, np.exp(-(e - 0.16) * 6.5))
+    return x * e * 1.5 + sweep(f0, f1, sec, 0.6) * e * 0.22
+
+
 def sfx():
     n = int(SR * 0.22)
     save('sfx_jump', highpass(noise(0.22), 900) * env(n, 0.03, 0.07) * 0.6 + sweep(260, 620, 0.22) * env(n, 0.01, 0.07) * 0.5)
+    n = int(SR * 0.26)
+    save('sfx_airjump', sweep(330, 880, 0.26, 0.7) * env(n, 0.008, 0.07) + highpass(noise(0.26), 1200) * env(n, 0.03, 0.07) * 0.7, 0.7)
     n = int(SR * 0.2)
     save('sfx_land', lowpass(noise(0.2), 1100) * env(n, 0.002, 0.05) * 2 + sweep(120, 60, 0.2) * env(n, 0.002, 0.05) * 0.7)
-    save('sfx_perfect', mix(0.7, [(0.0, glock(86, 0.55, 0.6)), (0.07, glock(90, 0.55, 0.6)), (0.14, glock(93, 0.55, 0.7))]), 0.6)
-    n = int(SR * 0.45)
-    whoosh = highpass(lowpass(noise(0.45), 2600), 500) * np.sin(np.pi * np.linspace(0, 1, n)) ** 2
-    save('sfx_flip', whoosh * 0.9 + mix(0.45, [(0.08, glock(81, 0.3, 0.5)), (0.16, glock(88, 0.29, 0.6))]))
-    save('sfx_bell', glock(88, 0.4, 0.8) + glock(95, 0.4, 0.18), 0.6)
-    n = int(SR * 0.6)
-    save('sfx_crash', lowpass(noise(0.6), 900) * env(n, 0.002, 0.18) * 2.2 + sweep(180, 40, 0.6, 0.5) * env(n, 0.002, 0.14)
-         + highpass(noise(0.6), 2000) * env(n, 0.001, 0.05) * 0.35, 0.95)
+    n = int(SR * 0.3)
+    save('sfx_slide', highpass(lowpass(noise(0.3), 3600), 700) * env(n, 0.02, 0.12) + sweep(300, 130, 0.3) * env(n, 0.01, 0.06) * 0.3, 0.7)
+    save('sfx_slash', slash(0.2, 900, 300, 5200), 0.7)
+    # 命中：清脆的“啪”加一点木质短音，连击时整体升调
+    n = int(SR * 0.3)
+    save('sfx_kill', highpass(noise(0.3), 1800) * env(n, 0.001, 0.018) * 1.1 + sweep(210, 70, 0.3, 0.4) * env(n, 0.001, 0.07) * 1.2
+         + mix(0.3, [(0.0, marimba(76, 0.28, 0.75)), (0.035, marimba(83, 0.26, 0.6))]), 0.92)
+    n = int(SR * 0.4)
+    t = T(0.4)
+    ring = sum(np.sin(2 * np.pi * f * t) * np.exp(-t / d) * a for f, d, a in ((1870, 0.10, 0.6), (2790, 0.07, 0.45), (4210, 0.04, 0.35)))
+    save('sfx_clang', ring + highpass(noise(0.4), 3000) * env(n, 0.001, 0.02), 0.8)
+    n = int(SR * 0.3)
+    save('sfx_stomp', sweep(150, 420, 0.3, 0.5) * env(n, 0.004, 0.09) + lowpass(noise(0.3), 900) * env(n, 0.002, 0.04) * 1.6, 0.85)
+    n = int(SR * 0.55)
+    save('sfx_hurt', lowpass(noise(0.55), 900) * env(n, 0.002, 0.14) * 2 + sweep(330, 70, 0.55, 0.5) * env(n, 0.002, 0.16) * 1.1
+         + highpass(noise(0.55), 2200) * env(n, 0.001, 0.04) * 0.4, 0.95)
+    save('sfx_reflect', mix(0.4, [(0, slash(0.16, 700, 1500, 6000)), (0.02, glock(86, 0.36, 0.8)), (0.05, glock(93, 0.33, 0.6))]), 0.85)
     n = int(SR * 0.4)
     crack = mix(0.4, [(at, highpass(noise(0.05), 1200) * env(int(SR * 0.05), 0.001, 0.012) * v)
                       for at, v in ((0, 1.0), (0.025, 0.8), (0.06, 0.6), (0.1, 0.45), (0.17, 0.3))])
@@ -193,10 +213,10 @@ def sfx():
     save('sfx_boost', rise + sweep(200, 1200, 1.1, 0.6) * env(n, 0.05, 0.35) * 0.35
          + mix(1.1, [(0.05 + i * 0.07, glock(n_, 0.6, 0.35)) for i, n_ in enumerate((74, 81, 86, 90, 93))]), 0.9)
     n = int(SR * 0.8)
-    save('sfx_stomp', sweep(110, 30, 0.8, 0.4) * env(n, 0.003, 0.25) * 1.4 + lowpass(noise(0.8), 500) * env(n, 0.004, 0.22) * 2, 0.95)
-    over = mix(2.0, [(0.0, marimba(74, 0.6)), (0.26, marimba(71, 0.6)), (0.52, marimba(67, 0.7)), (0.8, marimba(62, 1.1))])
+    save('sfx_quake', sweep(110, 30, 0.8, 0.4) * env(n, 0.003, 0.25) * 1.4 + lowpass(noise(0.8), 500) * env(n, 0.004, 0.22) * 2, 0.95)
+    over = mix(1.7, [(0.0, marimba(74, 0.6)), (0.22, marimba(71, 0.6)), (0.44, marimba(67, 0.7)), (0.68, marimba(62, 1.0))])
     n = len(over)
-    save('sfx_over', over * 0.8 + lowpass(noise(2.0), 380) * env(n, 0.25, 0.8) * 3, 0.9)
+    save('sfx_over', over * 0.8 + lowpass(noise(1.7), 380) * env(n, 0.05, 0.4) * 2.4, 0.9)
     n = int(SR * 0.6)
     save('sfx_shield', mix(0.6, [(0, glock(93, 0.5, 0.8)), (0.02, glock(98, 0.5, 0.5))])
          + highpass(noise(0.6), 3000) * env(n, 0.001, 0.1) * 0.5, 0.8)
@@ -205,8 +225,11 @@ def sfx():
                                   (0.42, glock(93, 0.65)), (0.42, glock(86, 0.65, 0.5))]), 0.75)
     n = int(SR * 0.3)
     save('sfx_grind', highpass(noise(0.3), 2500) * env(n, 0.005, 0.12) + glock(96, 0.3, 0.5), 0.6)
+    save('sfx_warn', mix(0.42, [(0, glock(88, 0.16, 0.8)), (0.12, glock(88, 0.16, 0.8)), (0.24, glock(88, 0.16, 0.8))]), 0.7)
+    n = int(SR * 0.11)
+    save('sfx_step', lowpass(highpass(noise(0.11), 500), 2600) * env(n, 0.003, 0.028) + sweep(150, 90, 0.11) * env(n, 0.002, 0.02) * 0.4, 0.7)
     n = int(SR * 0.2)
-    save('sfx_airjump', sweep(330, 880, 0.2, 0.7) * env(n, 0.008, 0.07) + highpass(noise(0.2), 1500) * env(n, 0.02, 0.05) * 0.4, 0.7)
+    save('sfx_dodge', highpass(noise(0.2), 2600) * np.sin(np.pi * np.linspace(0, 1, n)) ** 2 * 0.7 + glock(98, 0.2, 0.25), 0.6)
     n = int(SR * 0.07)
     save('sfx_click', sweep(900, 700, 0.07) * env(n, 0.002, 0.018), 0.55)
 
@@ -224,14 +247,13 @@ def loops():
     ski = highpass(lowpass(n, 3200), 900)
     ski *= 0.85 + 0.15 * lowpass(noise(2.25), 14) * 8
     save('loop_ski', seamless(ski), 0.55)
-    n = noise(3.25)
-    rumble = lowpass(lowpass(n, 220), 220) * 5 + lowpass(noise(3.25), 900) * 0.45
-    rumble *= 0.8 + np.clip(lowpass(noise(3.25), 6) * 14, -0.3, 0.45)
-    save('loop_rumble', seamless(rumble), 0.95)
 
 
 if __name__ == '__main__':
     os.makedirs(OUT, exist_ok=True)
+    for f in os.listdir(OUT):
+        if f.startswith(('sfx_', 'loop_')):
+            os.remove(os.path.join(OUT, f))
     music()
     sfx()
     loops()

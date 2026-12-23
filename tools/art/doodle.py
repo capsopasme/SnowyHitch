@@ -405,90 +405,7 @@ def lantern():
     return (20, -70, 56, -12), draw
 
 
-# ---------------------------------------------------------------- 铃铛与道具
-
-
-def bell():
-    def draw(cv):
-        stroke(cv, oval(0, -13.5, 3.6, 3.4), w=2.2)
-        b = skia.Path()
-        b.moveTo(-12.6, 8)
-        b.cubicTo(-8.6, 4, -11, -12, 0, -12)
-        b.cubicTo(11, -12, 8.6, 4, 12.6, 8)
-        b.quadTo(0, 12, -12.6, 8)
-        b.close()
-        shape(cv, b, (0xFFE665, 0xF5A11C), 2.4)
-        dot(cv, 0, 13, 3.4, 0xF5A11C)
-        stroke(cv, oval(0, 13, 3.4, 3.4), w=1.8)
-        stroke(cv, curve((-9.6, 3), (0, 6), (9.6, 3)), 0xB46A0E, 1.7)
-        shine(cv, (-6.4, 0), (-6.6, -6), (-2.6, -8.4), w=2.8, a=0.95)
-        bow = union(smooth([(0, -11), (-9, -16), (-8, -7)]), smooth([(0, -11), (9, -16), (8, -7)]))
-        shape(cv, bow, 0xF0483E, 1.6)
-        dot(cv, 0, -11, 2.4, 0xC62E2A)
-
-    return (-16, -20, 16, 18), draw
-
-
-def magnet():
-    def draw(cv):
-        m = skia.Path()
-        m.moveTo(-13, -12)
-        m.lineTo(-13, 2)
-        m.cubicTo(-13, 19, 13, 19, 13, 2)
-        m.lineTo(13, -12)
-        m.lineTo(5, -12)
-        m.lineTo(5, 2)
-        m.cubicTo(5, 8.5, -5, 8.5, -5, 2)
-        m.lineTo(-5, -12)
-        m.close()
-        shape(cv, m, (0xFF6F5E, 0xD02F2C), 2.3)
-        for s in (-1, 1):
-            tip = poly([(s * 13, -12), (s * 5, -12), (s * 5, -5), (s * 13, -5)])
-            shape(cv, tip, (0xFFFFFF, 0xCBD2E0), 2.0)
-        shine(cv, (-9.5, -1), (-9.5, 9), (-2, 11), w=2.2)
-        for x0, y0, x1, y1 in ((-12, -17, -14, -15), (0, -18, 0, -13), (12, -17, 14, -15)):
-            line(cv, x0, y0, x1, y1, 1.8, 0xF5A11C)
-
-    return (-18, -20, 18, 20), draw
-
-
-def amulet():
-    def draw(cv):
-        stroke(cv, oval(0, -17, 3.4, 3.4), w=2.0)
-        disc = oval(0, 0, 14.5, 14.5)
-        shape(cv, disc, (0x8FE8D8, 0x1E9E9A), 2.4)
-        s = skia.Path()
-        s.moveTo(0, -9)
-        s.lineTo(9, -5)
-        s.cubicTo(8, 4, 4, 8, 0, 10)
-        s.cubicTo(-4, 8, -8, 4, -9, -5)
-        s.close()
-        shape(cv, s, (0xFFFFFF, 0xC9F1EC), 1.8)
-        dot(cv, 0, -0.5, 3.0, 0x1E9E9A)
-        shine(cv, (-11, -2), (-10, -9), (-4, -11.5), w=2.2)
-        dot(cv, 0, 17, 3.0, 0xF0483E)
-        for x in (-4, 0, 4):
-            line(cv, x * 0.4, 18, x, 26, 2.0, 0xE0433A)
-
-    return (-18, -22, 18, 28), draw
-
-
-def bowl():
-    def draw(cv):
-        b = skia.Path()
-        b.moveTo(-18, -1)
-        b.cubicTo(-17, 20, 17, 20, 18, -1)
-        b.close()
-        shape(cv, b, (0xFFFFFF, 0xCFDDF2), 2.3)
-        stroke(cv, curve((-14, 7), (0, 12), (14, 7)), 0x3C7BC8, 2.6)
-        soup = oval(0, -1, 18, 5.4)
-        shape(cv, soup, 0xF9A63A, 2.1)
-        shape(cv, oval(-5, -1.4, 4.4, 2.2), 0xFFE08A, 1.2)
-        dot(cv, 6, -0.6, 1.8, 0x5DB548)
-        for x in (-7, 3, 11):
-            stroke(cv, curve((x, -6), (x - 3, -9), (x + 3, -11), (x, -14)), 0xFFFFFF, 2.2, 0.95)
-
-    return (-22, -16, 22, 20), draw
+# ---------------------------------------------------------------- 坐骑
 
 
 # ---------------------------------------------------------------- 大牦牛
@@ -830,10 +747,6 @@ def sprites():
     add('door', door())
     add('window', window())
     add('lantern', lantern())
-    add('bell', bell(), 4)
-    add('magnet', magnet(), 4)
-    add('amulet', amulet(), 4)
-    add('bowl', bowl(), 4)
     for name, fn in (('yakBody', yak_body), ('yakHead', yak_head), ('yakLeg', yak_leg), ('yakTail', yak_tail),
                      ('hareBody', hare_body), ('hareHead', hare_head), ('hareEar', hare_ear), ('hareFore', hare_fore),
                      ('hareHind', hare_hind), ('hareTail', hare_tail), ('wokBack', wok_back),

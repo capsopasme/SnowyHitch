@@ -13,8 +13,8 @@ final class Camera {
     float shakeX, shakeY, shakeDeg;
 
     void reset(World w, float viewW) {
-        zoom = 1.7f;
-        anchor = 0.28f;
+        zoom = 2.3f;
+        anchor = 0.27f;
         lead = 0;
         zv[0] = av[0] = lv[0] = 0;
         yv = 0;
@@ -22,12 +22,19 @@ final class Camera {
         Player p = w.p;
         ground = w.ter.y(p.x + 120);
         x = p.x - viewW * anchor / zoom;
-        y = ground - H * 0.7f / zoom;
-        shakeX = shakeY = shakeDeg = 0;
+        y = ground - H * 0.78f / zoom;
+        shakeX = shakeY = shakeDeg = slipX = 0;
     }
 
     void shake(float amount) {
         trauma = Math.min(1, trauma + amount);
+    }
+
+    private float slipX;
+
+    /** 主角瞬移后镜头从原处追过去，不跳切 */
+    void slip(float dx, float dy) {
+        slipX = dx;
     }
 
     /** 落地下沉 */
@@ -64,20 +71,20 @@ final class Camera {
             ground += Level.BASE * Math.max(0, p.vx) * dt;
             ground += (g - ground) * (1 - Math.exp(-5 * dt));
             float high = (float) Math.max(0, ground - p.y);
-            float tz = 1.34f - clamp((speed - 700) / 800f, 0, 1) * 0.22f - clamp((high - 70) / 440f, 0, 1) * 0.4f;
-            if (w.boost > 0) tz -= 0.07f;
-            if (title) tz = 1.7f;
-            zoom = smoothDamp(zoom, Math.max(0.72f, tz), zv, 0.34f, dt);
+            float tz = 1.32f - clamp((speed - 560) / 700f, 0, 1) * 0.2f - clamp((high - 110) / 440f, 0, 1) * 0.36f;
+            if (w.boost > 0) tz -= 0.05f;
+            if (title) tz = 2.3f;
+            zoom = smoothDamp(zoom, Math.max(0.74f, tz), zv, title ? 0.5f : 0.42f, dt);
 
-            double gap = p.x - w.ax;
-            float ta = title ? 0.36f : 0.255f + 0.15f * clamp((float) ((950 - gap) / 600), 0, 1);
+            // 主角偏左，前方留足反应距离
+            float ta = title ? 0.27f : 0.225f;
             if (!w.over) anchor = smoothDamp(anchor, ta, av, 0.55f, dt);
             float a = (speed - lastSpeed) / dt;
             lastSpeed = speed;
             accel += (clamp(a, -3000, 3000) - accel) * (1 - (float) Math.exp(-7 * dt));
             lead = smoothDamp(lead, clamp(accel * 0.045f, -55, 75), lv, 0.22f, dt);
 
-            double follow = p.y < ground ? ground + (p.y - ground) * 0.6 : ground + (p.y - ground) * 0.8;
+            double follow = p.y < ground ? ground + (p.y - ground) * 0.42 : ground + (p.y - ground) * 0.8;
             if (!p.grounded && p.line == null && !w.over) {
                 // 预判落点：把将要着陆的地方也框进画面
                 double fx = p.x, fy = p.y, vy = p.vy;
@@ -90,13 +97,14 @@ final class Camera {
                 double landing = w.ter.gap(fx) ? follow : w.ter.y(fx) - p.vx * 0.3 * Level.BASE;
                 follow += (Math.min(landing, follow + 240) - follow) * 0.3;
             }
-            double ty = follow - H * (title ? 0.7f : 0.63f) / zoom;
+            double ty = follow - H * (title ? 0.78f : 0.72f) / zoom;
             if (w.over) {
                 double k = Math.exp(-4 * dt);
                 x += p.vx * 0.55 * Math.exp(-4 * w.overT) * dt;
-                if (w.fellInCrevasse) y += (p.y - H * 0.55f / zoom - y) * (1 - k) * 0.5;
+                if (w.fell) y += (p.y - H * 0.55f / zoom - y) * (1 - k) * 0.5;
             } else {
-                x = p.x - viewW * anchor / zoom - lead;
+                slipX *= (float) Math.exp(-5.5 * dt);
+                x = p.x - slipX - viewW * anchor / zoom - lead;
                 // 半隐式临界阻尼跟随 y
                 y += Math.max(0, p.vx) * Level.BASE * dt;
                 double om = 2 / 0.24, kk = om * dt;
@@ -105,7 +113,7 @@ final class Camera {
                 yv = (yv - om * temp) * e;
                 y = ty + (change + temp) * e;
                 double sy = (p.y - y) * zoom;
-                if (sy < 130) y += ((p.y - 130 / zoom) - y) * (1 - Math.exp(-7 * dt));
+                if (sy < 300) y += ((p.y - 300 / zoom) - y) * (1 - Math.exp(-7 * dt));
                 else if (sy > H - 80) y += ((p.y - (H - 80) / zoom) - y) * (1 - Math.exp(-12 * dt));
             }
         }

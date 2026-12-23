@@ -6,7 +6,7 @@ package io.github.capsopasme.snowyhitch.game;
  */
 public final class Terrain {
     public static final double DX = 10;
-    private static final int CAP = 4096; // 4 万单位，足够覆盖雪崩身后到前方
+    private static final int CAP = 4096; // 4 万单位，足够覆盖身后到前方
     private static final int MASK = CAP - 1;
 
     private final double[] ys = new double[CAP];

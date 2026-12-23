@@ -3,47 +3,39 @@ package io.github.capsopasme.snowyhitch.game;
 import java.util.ArrayList;
 
 /**
- * 关卡生成：把一段段地形（缓坡、跳台、断崖、连阶、冰裂缝……）接在一起，顺手摆放物件。
- * 每段首尾的坡度都等于基准坡度，所以接缝永远是平滑的；落差只向下。
- * 跳跃路线上的铃铛不在这里定位置，而是登记起点，由 World 按飞行物理推算。
+ * 关卡生成：把一段段地形（缓坡、断崖、连阶、裂缝、浮板……）接在一起，按“反应距离”摆放敌人和障碍。
+ * 每段首尾的坡度都等于基准坡度，所以接缝永远是平滑的；地面落差只向下，往上走靠屋顶和浮板。
  */
 final class Level {
-    static final double BASE = 0.27; // 基准下坡
+    static final double BASE = 0.10; // 基准下坡：只是微微向下，方便看清前面
     static final double UNITS_PER_M = 40;
 
     private final Terrain ter;
     private final ArrayList<Entity> list;
-    private final ArrayList<double[]> arcs; // 待撒铃铛的轨迹 {起点 x, 1 起跳 / 0 直接冲出}
     private final Rng rng;
 
-    private double nextMountX, nextPowerX, lastHazardX;
-    private int lastChunk = -1;
-    private int lastMount = -1;
-    private int chunks;
+    private double nextMountX, nextPowerX;
+    private double busy;             // 到这个 x 为止已经安排了东西
+    private int lastChunk = -1, lastLast = -1, lastMount = -1, chunks;
 
-    Level(Terrain ter, ArrayList<Entity> list, ArrayList<double[]> arcs, Rng rng) {
+    Level(Terrain ter, ArrayList<Entity> list, Rng rng) {
         this.ter = ter;
         this.list = list;
-        this.arcs = arcs;
         this.rng = rng;
     }
 
     void reset() {
         ter.reset();
         list.clear();
-        arcs.clear();
-        lastChunk = -1;
-        lastMount = -1;
+        lastChunk = lastLast = lastMount = -1;
         chunks = 0;
-        nextMountX = 2600;
+        nextMountX = 7000;
         nextPowerX = 9000;
-        lastHazardX = 4200; // 开局先给一段安全距离
-        // 出发台：先平一点，再进入下坡
+        busy = 0;
         double y = 0;
-        for (double x = 0; x <= 1600; x += Terrain.DX) {
-            double s = x < 500 ? 0.08 : x < 900 ? 0.08 + (BASE - 0.08) * smooth((x - 500) / 400) : BASE;
+        for (double x = 0; x <= 1300; x += Terrain.DX) {
             ter.push(y, false);
-            y += s * Terrain.DX;
+            y += (x < 500 ? 0.03 : 0.03 + (BASE - 0.03) * smooth((x - 500) / 400)) * Terrain.DX;
         }
     }
 
@@ -58,7 +50,6 @@ final class Level {
     }
 
     private interface Profile {
-        /** 相对基准坡的偏移（向下为正），t 从 0 到 1，首尾应为 0 或常量衔接 */
         double at(double t);
     }
 
@@ -72,14 +63,10 @@ final class Level {
         return x0;
     }
 
-    private void void_(double len, double drop) {
+    private void hole(double len, double drop) {
         double y0 = ter.endY();
         int n = (int) Math.round(len / Terrain.DX);
         for (int i = 1; i <= n; i++) ter.push(y0 + drop * i / n, true);
-    }
-
-    private double roll(double len, double amp) {
-        return segment(len, 0, t -> amp * 0.5 * (1 - Math.cos(2 * Math.PI * t)));
     }
 
     private double meters() {
@@ -93,234 +80,282 @@ final class Level {
         return x;
     }
 
-    private void jumpArc(double x) {
-        arcs.add(new double[]{x, 1});
-    }
-
-    private void fallArc(double x) {
-        arcs.add(new double[]{x, 0});
-    }
-
-    private static final int ROLLS = 0, KICKER = 1, CABINS = 2, ROPE = 3, ROCKS = 4, SNOWMEN = 5, STEEP = 6,
-            CREVASSE = 7, CLIFF = 8, TERRACES = 9, BIG_DROP = 10;
-    private static final int[] WEIGHT = {14, 10, 10, 9, 11, 7, 6, 8, 11, 7, 7};
+    private static final int MEET = 0, SQUAD = 1, WALLS = 2, CABINS = 3, ROPE = 4, THROWERS = 5, HILL = 6, GAP = 7,
+            CLIFF = 8, TERRACES = 9, ISLES = 10, PENCILS = 11, CRABS = 12, MIXED = 13;
+    private static final int[] WEIGHT = {12, 10, 13, 8, 7, 8, 7, 9, 6, 6, 9, 7, 7, 14};
+    /** 每种段落最早出现的里程 */
+    private static final int[] FROM = {0, 60, 40, 100, 150, 130, 80, 60, 40, 60, 220, 180, 260, 150};
 
     private int pick(double m) {
         int type;
         do {
-            int roll = rng.i(100);
+            int sum = 0;
+            for (int w : WEIGHT) sum += w;
+            int roll = rng.i(sum);
             for (type = 0; type < WEIGHT.length - 1 && roll >= WEIGHT[type]; type++) roll -= WEIGHT[type];
-        } while (type == lastChunk || (type == CREVASSE && m < 450) || (type == CABINS && chunks < 3)
-                || (type == BIG_DROP && m < 120));
+        } while (type == lastChunk || type == lastLast || m < FROM[type]);
         return type;
     }
+
+    /** 开场顺序：石头（跳）和橡皮墩（斩）→ 画纸（铲）→ 混着来 → 落差 → 裂缝，都用实物教，不出文字 */
+    private static final int[] INTRO = {-1, WALLS, MEET, CLIFF, GAP};
 
     private void chunk() {
         chunks++;
         double m = meters();
-        double hard = Math.min(1, m / 3000);
-        // 开局固定先来一段连阶和一处断崖，落差感一上来就有
-        int type = chunks == 1 ? TERRACES : chunks == 2 ? CLIFF : pick(m);
+        double v = World.pace(m);
+        double hard = Math.min(1, m / 2600);
+        double sp = v * (0.98 - 0.26 * hard); // 两个威胁之间的间距：约 1 秒，后期 0.72 秒
+        int type = chunks <= INTRO.length ? INTRO[chunks - 1] : pick(m);
+        lastLast = lastChunk;
         lastChunk = type;
 
         switch (type) {
-            case ROLLS: {
-                double len = rng.range(900, 1400);
-                double amp = rng.range(70, 140) * (rng.chance(0.5f) ? 1 : -1);
-                double x0 = roll(len, amp);
-                // amp < 0 是一个鼓包，在坡顶起跳正好
-                if (amp < 0) jumpArc(x0 + len * 0.46);
-                else if (rng.chance(0.6f)) row(x0 + len * 0.15, 7, 55, 48);
-                if (rng.chance(0.45f + 0.4f * (float) hard)) hazard(x0 + len * rng.range(0.7f, 0.85f), hard);
+            case -1: {
+                double x0 = segment(1500, 0, null);
+                rock(x0 + 420, 24);
+                foe(Entity.ERASER, x0 + 1150);
                 break;
             }
-            case KICKER: {
-                double x0 = segment(260, 0, null);
-                double h = rng.range(80, 120);
-                // 缓缓翘起，到唇口后急落
-                double x1 = segment(620, rng.range(60, 130), t -> {
-                    if (t < 0.55) {
-                        double u = t / 0.55;
-                        return -h * u * u;
+            case MEET: {
+                int n = 2 + rng.i(2);
+                double x0 = segment(260 + n * sp, 0, wave(16));
+                for (int i = 0; i < n; i++) foe(i % 2 == 0 ? Entity.ERASER : m > 90 && rng.chance(0.5f) ? Entity.PIN : Entity.PLANE, x0 + 260 + i * sp);
+                break;
+            }
+            case SQUAD: { // 一串敌人，适合连斩
+                int n = 3 + rng.i(3);
+                double gap = v * 0.42;
+                double x0 = segment(420 + n * gap + sp * 0.6, 0, wave(20));
+                int kind = rng.chance(0.55f) ? Entity.ERASER : Entity.PLANE;
+                for (int i = 0; i < n; i++) foe(kind, x0 + 380 + i * gap);
+                break;
+            }
+            case WALLS: { // 跳、铲交替
+                int n = chunks <= 3 ? 1 : 3 + rng.i(2);
+                double x0 = segment(320 + n * sp, 0, null);
+                boolean low = chunks > 3 && rng.chance(0.5f);
+                for (int i = 0; i < n; i++, low = rng.chance(0.75f) ? !low : low) {
+                    double x = x0 + 320 + i * sp;
+                    if (low) {
+                        if (rng.chance(0.6f)) rock(x, rng.range(22, 27));
+                        else stump(x);
+                    } else {
+                        sheet(x);
                     }
-                    if (t < 0.75) return -h + (h + 40) * smooth((t - 0.55) / 0.2);
-                    return 40 * (1 - smooth((t - 0.75) / 0.25));
-                });
-                jumpArc(x1 + 320);
-                if (rng.chance(0.3f * (float) hard + 0.1f)) rock(x1 + 560, 24);
-                segment(700, 0, null);
-                lastHazardX = x0 + 1200;
+                }
                 break;
             }
             case CABINS: {
-                int houses = rng.chance(0.35f + 0.3f * (float) hard) ? 2 : 1;
                 segment(200, 0, null);
+                int houses = rng.chance(0.4f + 0.3f * (float) hard) ? 2 : 1;
                 for (int k = 0; k < houses; k++) {
-                    double x0 = segment(820, 0, null);
-                    Entity c = new Entity(Entity.CABIN, x0 + 340, 0);
-                    c.x2 = c.x + rng.range(260, 340);
-                    c.r = rng.range(120, 140);
+                    double w = rng.range(300, 380) + v * 0.12;
+                    double x0 = segment(320 + w + sp * 0.75, 0, null);
+                    Entity c = new Entity(Entity.CABIN, x0 + 320, 0);
+                    c.x2 = c.x + w;
+                    c.r = rng.range(118, 136);
                     c.seed = rng.f();
                     list.add(c);
-                    jumpArc(x0 + 110);
-                    for (double bx = c.x + 150; bx < c.x2 - 20; bx += 60) {
-                        bell(bx, ter.y(bx) - c.roofHeight(bx) - 52);
+                    if (rng.chance(0.5f)) {
+                        Entity e = foe(Entity.PLANE, c.x + w * 0.75);
+                        if (e != null) e.home = 190;
                     }
-                    lastHazardX = c.x2;
+                    if (rng.chance(0.4f)) foe(Entity.ERASER, c.x + w + sp * 0.5);
                 }
-                segment(300, 0, null);
                 break;
             }
             case ROPE: {
-                double x0 = segment(1500, 0, t -> 50 * 0.5 * (1 - Math.cos(2 * Math.PI * t)));
-                Entity f = new Entity(Entity.FLAGS, x0 + 260, 0);
-                f.x2 = x0 + rng.range(1100, 1350);
-                f.y = ter.y(f.x) - 112;
-                f.y2 = ter.y(f.x2) - 150;
+                segment(260, 0, null);
+                double edge = ter.endX();
+                double w = v * (1.7 + 0.5 * rng.f());
+                Entity f = new Entity(Entity.FLAGS, edge - 190, 0);
+                f.y = ter.y(f.x) - 108;
+                boolean chasm = m > 260 && rng.chance(0.55f);
+                if (chasm) hole(w, w * BASE + 60);
+                else segment(w, 60, null);
+                double end = ter.endX();
+                segment(520, 0, null);
+                f.x2 = end + 60;
+                f.y2 = ter.y(end + 60) - 150;
                 f.seed = rng.f();
                 list.add(f);
-                for (double bx = f.x + 110; bx < f.x2 - 60; bx += 80) bell(bx, f.lineY(bx) - 48);
-                if (rng.chance(0.5f + 0.4f * (float) hard)) rock(x0 + 700, 26);
-                lastHazardX = x0 + 1300;
-                break;
-            }
-            case ROCKS: {
-                int n = 2 + (rng.chance((float) hard) ? 1 : 0);
-                segment(200, 0, null);
-                double x0 = segment(620 * n + 300, 0, null);
-                for (int i = 0; i < n; i++) {
-                    double rx = x0 + 280 + i * 620 + rng.range(-30, 60);
-                    hazard(rx, hard);
-                    if (rng.chance(0.65f)) jumpArc(rx - 250);
+                if (chasm) stairs(edge, w); // 没抓住绳子也还有板可踩
+                else {
+                    for (double x = edge + 260; x < end - 100; x += v * 0.6) foe(rng.chance(0.5f) ? Entity.PIN : Entity.ERASER, x);
                 }
                 break;
             }
-            case SNOWMEN: {
-                double x0 = segment(1100, 0, t -> 30 * Math.sin(2 * Math.PI * t));
-                int n = 3 + rng.i(3);
-                for (int i = 0; i < n; i++) {
-                    double sx = x0 + 240 + i * 150;
-                    Entity e = new Entity(Entity.SNOWMAN, sx, ter.y(sx));
-                    e.r = 26;
-                    e.seed = rng.f();
-                    list.add(e);
+            case THROWERS: {
+                int n = 1 + (rng.chance((float) hard * 0.8f) ? 1 : 0);
+                double x0 = segment(900 + n * sp * 1.2, 0, wave(14));
+                for (int i = 0; i < n; i++) foe(Entity.SNOWMAN, x0 + 900 + i * sp * 1.2);
+                break;
+            }
+            case HILL: { // 长下坡，图钉球迎面滚上来
+                double x0 = segment(1300, rng.range(180, 300), null);
+                int n = 2 + rng.i(2);
+                for (int i = 0; i < n; i++) foe(Entity.PIN, x0 + 520 + i * v * 0.62);
+                segment(260, 0, null);
+                break;
+            }
+            case GAP: {
+                segment(360, 0, null);
+                double w = v * (chunks <= INTRO.length ? 0.34 : rng.range(0.40f, 0.56f));
+                hole(w, w * BASE + 46);
+                segment(sp * 0.9, 0, null);
+                if (m > 420 && rng.chance(0.45f)) { // 连着来一道宽的，得二段跳
+                    w = v * rng.range(0.80f, 0.98f);
+                    hole(w, w * BASE + 60);
+                    segment(sp * 0.9, 0, null);
                 }
-                row(x0 + 260, 8, 70, 120);
-                break;
-            }
-            case STEEP: {
-                double x0 = segment(1300, rng.range(360, 560), null);
-                row(x0 + 300, 8, 60, 46);
-                jumpArc(x0 + 800);
-                segment(400, 0, null);
-                lastHazardX = x0 + 1300;
-                break;
-            }
-            case CREVASSE: {
-                segment(300, 0, null);
-                double x0 = segment(520, 0, t -> -95 * t * t);
-                double w = rng.range(190, 240 + (float) hard * 80);
-                double drop = w * BASE + 130;
-                void_(w, drop);
-                // 对岸接回基准坡
-                segment(900, 0, null);
-                jumpArc(x0 + 480);
-                lastHazardX = x0 + 520 + w + 500;
                 break;
             }
             case CLIFF: {
-                segment(chunks == 2 ? 200 : 360, 0, null);
-                double edge = step(rng.range(130, 250));
-                segment(760, 0, null);
-                if (rng.chance(0.5f)) jumpArc(edge - 40);
-                else fallArc(edge);
-                lastHazardX = edge + 620;
+                double x0 = segment(420, 0, null);
+                double edge = step(rng.range(120, 220));
+                segment(700, 0, null);
+                if (chunks > INTRO.length && rng.chance(0.6f)) foe(Entity.ERASER, edge + 460);
                 break;
             }
             case TERRACES: {
-                segment(chunks == 1 ? 120 : 260, 0, null);
+                segment(240, 0, null);
                 int n = 3 + rng.i(2);
-                double first = 0;
                 for (int i = 0; i < n; i++) {
-                    double edge = step(rng.range(55, 95));
-                    if (i == 0) first = edge;
-                    segment(rng.range(230, 320), 0, null);
+                    double edge = step(rng.range(55, 90));
+                    double len = rng.range(300, 420);
+                    segment(len, 0, null);
+                    if (i % 2 == 1 || rng.chance((float) hard * 0.4f)) foe(rng.chance(0.6f) ? Entity.ERASER : Entity.PLANE, edge + len * 0.7);
                 }
-                // 在第一级起跳能一口气飞过好几阶
-                jumpArc(first - 30);
-                segment(520, 0, null);
-                lastHazardX = ter.endX() - 200;
+                segment(300, 0, null);
                 break;
             }
-            default: { // BIG_DROP：长坡翘起的大跳台，接一道深崖
-                segment(200, 0, null);
-                double h = rng.range(90, 130);
-                segment(420, 40, t -> -h * t * t);
-                double edge = step(rng.range(220, 340) - h * 0.5);
-                segment(1100, rng.range(40, 100), null);
-                fallArc(edge);
-                if (rng.chance(0.5f)) row(edge + 800, 6, 56, 46);
-                lastHazardX = edge + 850;
+            case ISLES: {
+                segment(320, 0, null);
+                double edge = ter.endX();
+                int n = 2 + rng.i(3);
+                double hop = v * 0.42, len = v * (0.52 + 0.14 * rng.f());
+                double w = n * (hop + len) + hop;
+                hole(w, w * BASE + 30);
+                double end = ter.endX();
+                double y0 = ter.y(edge - 5), y1 = ter.y(end + 5);
+                for (int i = 0; i < n; i++) {
+                    double x = edge + hop + i * (hop + len);
+                    double q = (i + 0.7) / (n + 0.4);
+                    double y = y0 + (y1 - y0) * q - rng.range(6, 46);
+                    int kind = rng.chance(0.25f + 0.2f * (float) hard) ? Entity.CRUMBLE : m > 500 && rng.chance(0.3f) ? Entity.LIFT : Entity.SOLID;
+                    plat(x, len, y, kind);
+                    if (kind == Entity.SOLID && rng.chance(0.35f)) {
+                        Entity e = foe(Entity.PLANE, x + len * 0.6);
+                        if (e != null) e.home = ter.y(x + len * 0.6) - y + 84;
+                    }
+                }
+                segment(sp, 0, null);
+                break;
+            }
+            case PENCILS: { // 铅笔齐射，高低交替
+                int n = 2 + rng.i(2 + (int) (hard * 2));
+                double gap = v * (0.95 - 0.2 * hard);
+                double x0 = segment(700 + n * gap, 0, null);
+                boolean low = rng.chance(0.5f);
+                for (int i = 0; i < n; i++, low = rng.chance(0.7f) ? !low : low) {
+                    Entity e = foe(Entity.PENCIL, x0 + 1250 + i * gap);
+                    if (e != null) e.home = low ? 22 : 74;
+                }
+                break;
+            }
+            case CRABS: {
+                int n = 1 + rng.i(2);
+                double x0 = segment(420 + n * sp * 1.3, 0, null);
+                for (int i = 0; i < n; i++) {
+                    foe(Entity.CRAB, x0 + 420 + i * sp * 1.3);
+                    if (rng.chance(0.4f)) foe(Entity.PLANE, x0 + 420 + (i + 0.55) * sp * 1.3);
+                }
+                break;
+            }
+            default: { // MIXED
+                int n = 3 + rng.i(3);
+                double x0 = segment(320 + n * sp, 0, wave(18));
+                for (int i = 0; i < n; i++) {
+                    double x = x0 + 320 + i * sp;
+                    int r = rng.i(100);
+                    if (r < 18) rock(x, rng.range(22, 27));
+                    else if (r < 36) sheet(x);
+                    else if (r < 58) foe(Entity.ERASER, x);
+                    else if (r < 74) foe(Entity.PLANE, x);
+                    else if (r < 88 || m < 260) foe(Entity.PIN, x);
+                    else foe(Entity.CRAB, x);
+                }
                 break;
             }
         }
+        busy = Math.max(busy, ter.endX() - 200);
+        extras();
+    }
 
+    private Profile wave(double amp) {
+        double a = rng.chance(0.5f) ? amp : -amp;
+        return t -> a * Math.sin(2 * Math.PI * t) * Math.sin(Math.PI * t);
+    }
+
+    private void extras() {
         double end = ter.endX();
         if (end > nextMountX) {
-            double mx = findFree(end - 420);
-            if (mx > 0) {
-                int k;
-                do {
-                    int r = rng.i(100);
-                    k = r < 30 ? Player.YAK : r < 57 ? Player.HARE : r < 82 ? Player.WOK : Player.KITE;
-                } while (k == lastMount);
-                if (lastMount < 0) k = Player.YAK;
-                lastMount = k;
-                Entity e = new Entity(Entity.MOUNT, mx, ter.y(mx));
-                e.kind = k;
-                e.seed = rng.f();
-                list.add(e);
-                nextMountX = end + rng.range(14000, 21000);
-            }
-        }
-        if (end > nextPowerX) {
-            double px = end - 200;
-            if (!ter.gap(px)) {
-                Entity e = new Entity(Entity.POWER, px, ter.y(px) - 130);
+            segment(360, 0, null);
+            int k;
+            do {
                 int r = rng.i(100);
-                e.kind = r < 42 ? Entity.MAGNET : r < 80 ? Entity.SHIELD : Entity.SOUP;
-                e.seed = rng.f();
-                list.add(e);
-                nextPowerX = end + rng.range(8000, 13000);
-            }
-        }
-    }
-
-    /** 在 x 附近找一块没有东西挡着的平地放坐骑 */
-    private double findFree(double x) {
-        for (int k = 0; k < 8; k++) {
-            double px = x - k * 90;
-            boolean ok = !ter.gap(px) && !ter.gap(px - 100) && !ter.gap(px + 100) && ter.ledge(px - 160, px + 200) < 0;
-            for (Entity e : list) {
-                if (!ok) break;
-                if (e.type == Entity.BELL || e.type == Entity.FLAGS) continue;
-                if (px > e.x - 200 && px < e.right() + 160) ok = false;
-            }
-            if (ok) return px;
-        }
-        return -1;
-    }
-
-    private void hazard(double x, double hard) {
-        if (x - lastHazardX < 520 - 80 * hard) return;
-        if (rng.chance(0.68f)) rock(x, rng.range(22, 26 + (float) hard * 6));
-        else {
-            Entity e = new Entity(Entity.STUMP, x, ter.y(x));
-            e.r = 24;
+                k = r < 28 ? Player.YAK : r < 54 ? Player.HARE : r < 78 ? Player.WOK : Player.KITE;
+            } while (k == lastMount);
+            if (lastMount < 0) k = Player.YAK;
+            lastMount = k;
+            Entity e = new Entity(Entity.MOUNT, end + 160, ter.y(end + 160));
+            e.kind = k;
             e.seed = rng.f();
             list.add(e);
-            lastHazardX = x;
+            nextMountX = ter.endX() + rng.range(17000, 25000);
+        } else if (end > nextPowerX) {
+            segment(260, 0, null);
+            Entity e = new Entity(Entity.POWER, end + 120, ter.y(end + 120) - 120);
+            int r = rng.i(100);
+            e.kind = r < 40 ? Entity.HEART : r < 75 ? Entity.SHIELD : Entity.SOUP;
+            e.seed = rng.f();
+            list.add(e);
+            nextPowerX = ter.endX() + rng.range(9000, 14000);
         }
+    }
+
+    private void stairs(double edge, double w) {
+        double hop = w / 4.4;
+        for (int i = 0; i < 3; i++) {
+            double x = edge + hop * (0.72 + i * 1.32);
+            plat(x, hop * 0.86, ter.y(x) + 26, Entity.SOLID);
+        }
+    }
+
+    private Entity plat(double x, double len, double y, int kind) {
+        Entity e = new Entity(Entity.PLAT, x, y);
+        e.x2 = x + len;
+        e.home = y;
+        e.kind = kind;
+        e.seed = rng.f();
+        list.add(e);
+        return e;
+    }
+
+    private Entity foe(int type, double x) {
+        Entity e = new Entity(type, x, ter.y(x));
+        e.seed = rng.f();
+        if (type == Entity.PLANE) {
+            e.home = rng.chance(0.7f) ? 72 : 100;
+            e.y -= e.home;
+        } else if (type == Entity.CRAB) {
+            e.hp = 2;
+        } else if (type == Entity.SNOWMAN) {
+            e.t = 0.6f; // 一进视野很快就扔第一个
+        }
+        list.add(e);
+        return e;
     }
 
     private void rock(double x, double r) {
@@ -329,21 +364,18 @@ final class Level {
         e.r = (float) r;
         e.seed = rng.f();
         list.add(e);
-        lastHazardX = x;
     }
 
-    private void bell(double x, double y) {
-        Entity e = new Entity(Entity.BELL, x, y);
-        e.r = 14;
-        e.seed = (float) (x * 0.013);
+    private void stump(double x) {
+        Entity e = new Entity(Entity.STUMP, x, ter.y(x));
+        e.r = 25;
+        e.seed = rng.f();
         list.add(e);
     }
 
-    /** 贴着地面的一串铃铛 */
-    private void row(double x, int n, double step, double height) {
-        for (int i = 0; i < n; i++) {
-            double bx = x + i * step;
-            bell(bx, ter.y(bx) - height);
-        }
+    private void sheet(double x) {
+        Entity e = new Entity(Entity.SHEET, x, ter.y(x));
+        e.seed = rng.f();
+        list.add(e);
     }
 }

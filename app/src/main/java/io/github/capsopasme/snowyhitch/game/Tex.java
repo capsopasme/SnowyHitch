@@ -10,6 +10,7 @@ public final class Tex {
     public final int[] argb; // 未预乘
     public final String file;
     public Object cache;     // 平台端的位图对象
+    public int version;      // 每次改写 argb 后加一，平台端据此重新上传
 
     public Tex(int w, int h, byte[] alpha) {
         this.w = w;

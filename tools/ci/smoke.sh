@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 模拟器冒烟测试：装上 APK 实际跑一遍。着色器写错、素材生成崩溃这类问题
+# 模拟器冒烟测试：装上 APK 实际跑一遍。着色器写错、素材解码崩溃这类问题
 # 只有在安卓上运行才会暴露。用法：bash tools/ci/smoke.sh <apk>
 set -euo pipefail
 PKG=io.github.capsopasme.snowyhitch
@@ -32,27 +32,42 @@ sleep 6
 check "标题画面"
 shot 1-title
 
-# 横屏中间点一下出发，再跳几下
 read -r W H < <(adb exec-out screencap -p | python3 -c 'import sys,struct; d=sys.stdin.buffer.read(24); print(*struct.unpack(">II", d[16:24]))')
 echo "屏幕 ${W}x${H}"
-adb shell input tap $((W / 2)) $((H / 2))
+# 界面按高 720 设计：横向按比例、纵向按 H/720 换算
+px() { echo $((W * $1 / 1000)); }
+py() { echo $((H * $1 / 720)); }
+
+# 任务页进出一次，再点“开始”
+adb shell input tap $(( $(px 695) - H * 123 / 720 )) "$(py 476)"
 sleep 3
-adb shell input tap $((W / 2)) $((H / 2))
+shot 2-tasks
+adb shell input keyevent KEYCODE_BACK
+sleep 2
+adb shell input tap "$(px 695)" "$(py 352)"
+sleep 2
+# 手势：上滑跳、再上滑二段跳、下滑、点按斩击
+adb shell input swipe "$(px 300)" "$(py 480)" "$(px 300)" "$(py 300)" 90
+adb shell input swipe "$(px 300)" "$(py 480)" "$(px 300)" "$(py 300)" 90
+shot 3-jump
 sleep 1
-shot 2-play
-check "滑行"
+adb shell input swipe "$(px 300)" "$(py 300)" "$(px 300)" "$(py 480)" 90
+shot 4-slide
+adb shell input tap "$(px 700)" "$(py 480)"
+shot 5-slash
+check "奔跑"
 
 adb shell input keyevent KEYCODE_BACK
 sleep 3
-shot 3-pause
+shot 6-pause
 check "暂停"
 adb shell input keyevent KEYCODE_BACK
 sleep 2
 
-# 之后不操作：会撞障碍、被雪崩追上，走完雪崩着色器、墨晕过场和结算画面
-for i in 1 2 3 4 5 6; do
-  sleep 15
-  shot "4-idle-$i"
+# 之后不操作：会撞上障碍把心掉光，走完死亡和结算画面
+for i in 1 2 3 4; do
+  sleep 12
+  shot "7-idle-$i"
   check "无人操作 $i"
 done
 

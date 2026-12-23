@@ -13,10 +13,10 @@ import io.github.capsopasme.snowyhitch.game.Game;
 final class Audio {
     private final Context ctx;
     private final SoundPool pool;
-    private final int[] ids = new int[18];
-    private final int ski, rumble;
-    private int skiStream, rumbleStream;
-    private float skiVol = -1, rumbleVol = -1;
+    private final int[] ids = new int[Game.SOUNDS];
+    private final int ski;
+    private int skiStream;
+    private float skiVol = -1;
     private MediaPlayer music;
     private int level;
     private boolean paused = true, otherMusic;
@@ -26,29 +26,34 @@ final class Audio {
         this.ctx = ctx;
         manager = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
         AudioAttributes attr = attributes();
-        pool = new SoundPool.Builder().setMaxStreams(10).setAudioAttributes(attr).build();
+        pool = new SoundPool.Builder().setMaxStreams(12).setAudioAttributes(attr).build();
         int[] res = new int[ids.length];
         res[Game.S_JUMP] = R.raw.sfx_jump;
+        res[Game.S_AIRJUMP] = R.raw.sfx_airjump;
         res[Game.S_LAND] = R.raw.sfx_land;
-        res[Game.S_PERFECT] = R.raw.sfx_perfect;
-        res[Game.S_FLIP] = R.raw.sfx_flip;
-        res[Game.S_BELL] = R.raw.sfx_bell;
-        res[Game.S_CRASH] = R.raw.sfx_crash;
-        res[Game.S_SMASH] = R.raw.sfx_smash;
+        res[Game.S_SLIDE] = R.raw.sfx_slide;
+        res[Game.S_SLASH] = R.raw.sfx_slash;
+        res[Game.S_KILL] = R.raw.sfx_kill;
+        res[Game.S_CLANG] = R.raw.sfx_clang;
+        res[Game.S_STOMP] = R.raw.sfx_stomp;
+        res[Game.S_HURT] = R.raw.sfx_hurt;
+        res[Game.S_REFLECT] = R.raw.sfx_reflect;
         res[Game.S_MOUNT] = R.raw.sfx_mount;
         res[Game.S_DISMOUNT] = R.raw.sfx_dismount;
         res[Game.S_BOOST] = R.raw.sfx_boost;
-        res[Game.S_STOMP] = R.raw.sfx_stomp;
+        res[Game.S_QUAKE] = R.raw.sfx_quake;
         res[Game.S_OVER] = R.raw.sfx_over;
         res[Game.S_SHIELD] = R.raw.sfx_shield;
         res[Game.S_POWER] = R.raw.sfx_power;
         res[Game.S_MISSION] = R.raw.sfx_mission;
         res[Game.S_GRIND] = R.raw.sfx_grind;
-        res[Game.S_AIRJUMP] = R.raw.sfx_airjump;
+        res[Game.S_SMASH] = R.raw.sfx_smash;
+        res[Game.S_WARN] = R.raw.sfx_warn;
+        res[Game.S_STEP] = R.raw.sfx_step;
         res[Game.S_CLICK] = R.raw.sfx_click;
+        res[Game.S_DODGE] = R.raw.sfx_dodge;
         for (int i = 0; i < res.length; i++) ids[i] = pool.load(ctx, res[i], 1);
         ski = pool.load(ctx, R.raw.loop_ski, 1);
-        rumble = pool.load(ctx, R.raw.loop_rumble, 1);
         otherMusic = manager.isMusicActive();
     }
 
@@ -65,18 +70,13 @@ final class Audio {
         pool.play(ids[id], volume, volume, 1, 0, r);
     }
 
-    /** 持续音：音量为 0 时暂停，省电 */
-    void loops(float s, float r) {
+    /** 滑铲、滑索的沙沙声：音量为 0 时暂停，省电 */
+    void loop(float s) {
         if (paused) return;
-        s *= 0.3f;
-        r *= 0.8f;
+        s *= 0.32f;
         if (Math.abs(s - skiVol) > 0.02f || (s == 0) != (skiVol == 0)) {
             skiVol = s;
             skiStream = loop(ski, skiStream, s);
-        }
-        if (Math.abs(r - rumbleVol) > 0.02f || (r == 0) != (rumbleVol == 0)) {
-            rumbleVol = r;
-            rumbleStream = loop(rumble, rumbleStream, r);
         }
     }
 
@@ -121,8 +121,8 @@ final class Audio {
         paused = false;
         if (music == null || !music.isPlaying()) otherMusic = manager.isMusicActive();
         pool.autoResume();
-        skiVol = rumbleVol = -1;
-        loops(0, 0);
+        skiVol = -1;
+        loop(0);
         apply();
     }
 

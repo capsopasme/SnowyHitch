@@ -1,6 +1,6 @@
 package io.github.capsopasme.snowyhitch.game;
 
-/** 粒子与飘字。固定大小的池子，不产生垃圾。 */
+/** 粒子与被打飞的敌人。固定大小的池子，不产生垃圾。 */
 public final class Fx {
     public static final int SNOW = 0, SPARK = 1, GOLD = 2, DEBRIS = 3, PUFF = 4, STAR = 5, RING = 6;
     public static final int MAX = 420;
@@ -12,23 +12,38 @@ public final class Fx {
     private int next;
     private final Rng rng = new Rng(7);
 
-    public static final class Label {
-        public String text = "";
-        public float t = 9, dur = 1.3f, size = 30;
-        public int color;
+    /** 被打飞的敌人：转着圈飞出屏幕 */
+    static final class Corpse {
+        int type, kind;
+        double x, y;
+        float vx, vy, rot, spin, t = 9, seed;
     }
 
-    public final Label[] labels = new Label[4];
-    private int nextLabel;
+    final Corpse[] corpses = new Corpse[8];
+    private int nextCorpse;
 
     public Fx() {
-        for (int i = 0; i < labels.length; i++) labels[i] = new Label();
+        for (int i = 0; i < corpses.length; i++) corpses[i] = new Corpse();
+    }
+
+    void corpse(Entity e, double x, double y, float vx, float vy, float spin) {
+        Corpse c = corpses[nextCorpse];
+        nextCorpse = (nextCorpse + 1) % corpses.length;
+        c.type = e.type;
+        c.kind = e.kind;
+        c.x = x;
+        c.y = y;
+        c.vx = vx;
+        c.vy = vy;
+        c.rot = 0;
+        c.spin = spin;
+        c.t = 0;
+        c.seed = e.seed;
     }
 
     void reset() {
         java.util.Arrays.fill(life, 0);
-        for (Label l : labels) l.t = 9;
-        nextLabel = 0;
+        for (Corpse c : corpses) c.t = 9;
     }
 
     void add(int t, double px, double py, float pvx, float pvy, float dur, float sz, int col) {
@@ -54,26 +69,15 @@ public final class Fx {
         }
     }
 
-    /** 滑行时身后扬起的雪 */
-    void spray(double px, double py, double speed) {
-        float k = (float) Math.min(1, speed / 1100);
-        add(SNOW, px - rng.range(30, 52), py - rng.range(0, 5),
-                (float) speed * rng.range(0.25f, 0.55f), -rng.range(30, 210) * (0.4f + k),
-                rng.range(0.2f, 0.45f), rng.range(2f, 5f), 0xFFFFFFFF);
-    }
-
-    void label(String s, int color, float size) {
-        Label l = labels[nextLabel];
-        nextLabel = (nextLabel + 1) % labels.length;
-        l.text = s;
-        l.color = color;
-        l.size = size;
-        l.t = 0;
-        l.dur = 1.3f;
-    }
-
     void update(float dt) {
-        for (Label l : labels) l.t += dt;
+        for (Corpse c : corpses) {
+            c.t += dt;
+            if (c.t > 1.5f) continue;
+            c.vy += (c.spin < 100 ? 0 : 1500) * dt;
+            if (c.spin >= 100) c.y += c.vy * dt;
+            c.x += c.vx * dt;
+            c.rot += c.spin * dt;
+        }
         for (int i = 0; i < MAX; i++) {
             if (life[i] <= 0) continue;
             life[i] -= dt;

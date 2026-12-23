@@ -1,28 +1,30 @@
 package io.github.capsopasme.snowyhitch.game;
 
 /**
- * 世界画面：背景是水墨（宣纸天空、三层远山、云气，着色器见 {@link Shaders}），
- * 前景是 2D 涂鸦（粗墨线雪坡、岩壁、物件、角色、云朵雪崩）。设计高度固定 720。
+ * 世界画面：方格纸、粗墨线、平涂亮色。背景只有几笔铅笔淡彩（太阳、云、两层小山），
+ * 把视线留给前景的雪地、敌人和主角。设计高度固定 720。
  */
 final class Scene {
     static final float H = 720;
 
-    private static final int PAPER = 0, WASH = 1, SUN = 2, FAR = 3, MID = 4, NEAR = 5, TINT = 6, SNOW = 7,
-            SHADE = 8, INK = 9, FLAKE = 10, NC = 11;
+    private static final int PAPER = 0, GRID = 1, FAR = 2, NEAR = 3, LINE = 4, SUN = 5, CLOUD = 6, TINT = 7, SNOW = 8, NC = 9;
 
-    // 昼夜四段：清晨、晴昼、暮色、月夜
+    // 一天四张纸：米黄、浅蓝、暖橙、夜蓝
     private static final int[][] PAL = {
-            {0xFFF3ECDF, 0xFFE7B49C, 0xFFD64B34, 0xFF98A0BC, 0xFF67708F, 0xFF3E4862, 0xFFFFF6EF, 0xFFFBF8F2, 0xFFBFC4D6, 0xFF22242E, 0xFFFFFFFF},
-            {0xFFEDF0EC, 0xFFA2C2D4, 0xFFE6713A, 0xFF93AABD, 0xFF5A7891, 0xFF30506A, 0xFFFFFFFF, 0xFFFCFCF9, 0xFFB7CAD8, 0xFF1F252C, 0xFFFFFFFF},
-            {0xFFF2DFC8, 0xFFD98B5C, 0xFFC23A26, 0xFFB58E8C, 0xFF82607A, 0xFF503A54, 0xFFFFE5D6, 0xFFFDF0E2, 0xFFCEADB2, 0xFF2B1F2A, 0xFFFFF6EC},
-            {0xFF2B344A, 0xFF121829, 0xFFF3EEDC, 0xFF566689, 0xFF374565, 0xFF1A243D, 0xFFAAB8DA, 0xFFC7D1E4, 0xFF7685A8, 0xFF0D101A, 0xFFE8EEF8},
+            {0xFFF7F4E1, 0xFFCFE3E1, 0xFFE3EEE2, 0xFFCDE4D6, 0xFF9DB8AE, 0xFFFFD257, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFDDF0FA},
+            {0xFFE6F4FB, 0xFFC0DDEC, 0xFFD0E8F4, 0xFFB4DAEC, 0xFF86B3CC, 0xFFFFD257, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFD6ECF9},
+            {0xFFFFEBCF, 0xFFF3D3B0, 0xFFFFD9B0, 0xFFF9C39A, 0xFFCF9B78, 0xFFFF9A4F, 0xFFFFF6E8, 0xFFFFF4E6, 0xFFE9E6F2},
+            {0xFF46508A, 0xFF56619C, 0xFF525D98, 0xFF606CA8, 0xFF8791C6, 0xFFFFF3C4, 0xFF6974AE, 0xFFC9D2F4, 0xFFBFCDF0},
     };
-    private static final float PHASE_METERS = 700, BLEND_METERS = 160;
+    private static final float PHASE_METERS = 600, BLEND_METERS = 120;
+    static final float HERO = 1.2f, SEATED = 1.02f;
 
     private final World w;
     private final Assets a;
     final Camera cam = new Camera();
-    final Rig rig = new Rig();
+    final HeroRig rig = new HeroRig();
+    final Aura aura = new Aura();
+    private final float[] vents = new float[500];
 
     final int[] col = new int[NC];
     float night;
@@ -31,35 +33,40 @@ final class Scene {
     private double lastPx;
     double camX, camY;
     float zoom = 1.2f;
-    private float high; // 离地高度（背景纵向视差用）
 
     private final Shape s = new Shape(4096), s2 = new Shape(4096);
     private boolean title;
-    private final float[] u = new float[Shaders.U];
+    int soul = 0xFF8E4BFF;
+    private float lastBreath, power = 1, fade = 1, stateT;
+    private int state = -1;
     private static final int STRIP = 960;
     private final float[] xy = new float[STRIP * 2];
     private final int[] sc = new int[STRIP];
     // 地表折线
     private static final int OUT = 460;
     private final double[] ox = new double[OUT], oy = new double[OUT];
-    private static final int INKC = 0xFF2D2D26;
+    private static final int INKC = Foes.INK;
 
-    // 泼墨点
+    // 漫画爆炸框
     private static final int BLOTS = 18;
     private final double[] bx = new double[BLOTS], by = new double[BLOTS];
     private final float[] bsize = new float[BLOTS], brot = new float[BLOTS], bage = new float[BLOTS];
     private final int[] bcol = new int[BLOTS], bkind = new int[BLOTS];
     private int nextBlot;
 
-    // 运笔轨迹
-    private static final int TRAIL = 22;
+    // 冲刺、下劈时身后的光带
+    private static final int TRAIL = 26;
     private final double[] tx = new double[TRAIL], ty = new double[TRAIL];
-    private int trailN, trailCol;
+    private int trailN;
     private float trailAcc;
+    // 掉下去之后化烟穿到对岸的那一道
+    private double warpX0, warpY0, warpX1, warpY1;
+    private float warpT = 9;
 
     Scene(World w, Assets a) {
         this.w = w;
         this.a = a;
+        rig.bind(a);
         palette(0);
     }
 
@@ -67,10 +74,14 @@ final class Scene {
         viewW = width;
         palette(0);
         rig.reset();
+        aura.reset();
         cam.reset(w, width);
         lastPx = w.p.x;
         trailN = 0;
         lastShake = 0;
+        state = -1;
+        fade = power = 1;
+        warpT = 9;
         java.util.Arrays.fill(bage, 99);
         sync();
     }
@@ -92,13 +103,15 @@ final class Scene {
         night = n0 + (n1 - n0) * k;
     }
 
-    int ink() {
-        return col[INK];
-    }
-
     int paper() {
         return col[PAPER];
     }
+
+    int grid() {
+        return col[GRID];
+    }
+
+    // ================================================================ 更新
 
     void update(float dt, float real, float width, boolean title) {
         this.title = title;
@@ -108,20 +121,84 @@ final class Scene {
         palette(w.running ? w.meters() : 0);
         if (w.shake > lastShake) cam.shake((w.shake - lastShake) * 0.85f);
         lastShake = w.shake;
-        rig.night = night;
-        rig.update(dt, w, title);
+        hero(dt);
         cam.update(dt, real, w, width, title);
         sync();
-        float h = (float) Math.max(0, (w.ter.gap(p.x) ? p.y : w.ter.y(p.x)) - p.y);
-        high += (h - high) * (1 - (float) Math.exp(-4 * dt));
         double moved = p.x - lastPx;
         lastPx = p.x;
         if (moved > 0 && moved < 200) scroll += (float) moved;
         for (int i = 0; i < BLOTS; i++) bage[i] += dt;
+        warpT += dt;
         trail(dt);
     }
 
-    /** 在世界坐标泼一团墨 */
+    private void hero(float dt) {
+        if (dt <= 0) return;
+        Player p = w.p;
+        HeroRig.Cue c = rig.cue;
+        int next;
+        if (w.over) next = w.fell ? HeroRig.AIR : HeroRig.HURT;
+        else if (!w.running) next = HeroRig.IDLE;
+        else if (p.mount == Player.KITE) next = HeroRig.HANG;
+        else if (p.mount != Player.NONE) next = HeroRig.RIDE;
+        else if (p.line != null) next = HeroRig.GRIND;
+        else if (p.grounded) next = p.hurtT < 0.5f ? HeroRig.HURT : p.slideT > 0 ? HeroRig.SLIDE : HeroRig.RUN;
+        else if (p.hurtT < 0.35f) next = HeroRig.HURT;
+        else next = p.diving ? HeroRig.DIVE : p.flipT < 0.42f ? HeroRig.FLIP : HeroRig.AIR;
+        stateT = next == state ? stateT + dt : 0;
+        state = next;
+        float k = p.mount == Player.NONE ? HERO : SEATED;
+        c.state = next;
+        c.stateT = next == HeroRig.FLIP ? p.flipT : next == HeroRig.HURT ? (w.over ? Math.min(0.2f, w.overT) : p.hurtT) : stateT;
+        c.speed = w.running && !w.over ? (float) p.speed : 0;
+        c.vx = w.running && !w.over ? (float) p.vx : 0;
+        c.vy = w.running && !p.grounded && p.line == null ? (float) p.vy : 0;
+        c.slope = p.grounded && p.mount == Player.NONE ? (float) p.ang : 0;
+        c.floor = p.mount != Player.NONE ? 46 : p.grounded ? 0 : p.line != null ? 100
+                : (float) Math.max(0, Math.min(200, (w.ter.gap(p.x) ? 200 : w.ter.y(p.x) - p.y))) / k;
+        c.swing = w.over ? -1 : p.swing;
+        c.swingT = p.swingT;
+        c.charged = w.boost > 0;
+        rig.update(dt);
+
+        // 死气
+        int n = rig.vents(vents);
+        for (int i = 0; i < n; i += 5) {
+            vents[i] *= k;
+            vents[i + 1] *= k;
+        }
+        float b = rig.breath(), rate = (b - lastBreath) / dt / 6;
+        lastBreath = b;
+        float want = w.over ? 0 : w.boost > 0 ? 2.1f : title ? 1.15f : p.diving ? 1.5f : 1;
+        power += (want - power) * (1 - (float) Math.exp(-(w.over ? 5 : 7) * dt));
+        if (w.over) fade = Math.max(0, 1 - Math.max(0, w.overT - 0.18f) / 0.5f);
+        aura.update(dt, vents, n, -30 - c.vx * (w.boost > 0 ? 0.24f : 0.30f), -c.vy * 0.42f, rate, power, 0, -58 * k);
+    }
+
+    /** 斩击把死气甩出去 */
+    void swing(int kind) {
+        float f = 620;
+        if (kind == 0) aura.push(46, -70, f, 260, 46, 0.5f);
+        else if (kind == 1) aura.push(46, -40, f * 0.8f, -f * 0.7f, 46, 0.5f);
+        else aura.blast(0, -60, 760, 70, 0.6f);
+    }
+
+    void burst(float force, float smoke) {
+        aura.blast(0, -56, force, 80, smoke);
+    }
+
+    void warp(double x0, double y0, double x1, double y1) {
+        warpX0 = x0;
+        warpY0 = y0;
+        warpX1 = x1;
+        warpY1 = y1;
+        warpT = 0;
+        cam.slip((float) (x1 - x0), (float) (y1 - y0));
+        aura.reset();
+        aura.blast(0, -56, 500, 90, 1.4f);
+    }
+
+    /** 在世界坐标弹出一个漫画爆炸框 */
     void splash(double x, double y, float size, int color) {
         int i = nextBlot;
         nextBlot = (i + 1) % BLOTS;
@@ -137,20 +214,15 @@ final class Scene {
     private void trail(float dt) {
         if (dt <= 0) return;
         Player p = w.p;
-        boolean spinning = !p.grounded && p.mount != Player.KITE && Math.abs(p.angVel) > 3.5 && p.tumble <= 0;
-        boolean on = w.running && !w.over && (w.boost > 0 || spinning || p.stomping);
+        boolean on = w.running && !w.over && (w.boost > 0 || p.diving);
         trailAcc += dt;
-        while (trailAcc > 0.012f) {
-            trailAcc -= 0.012f;
+        while (trailAcc > 0.011f) {
+            trailAcc -= 0.011f;
             if (on) {
-                trailCol = w.boost > 0 ? 0xFFFFB521 : p.stomping ? 0xFF5B93F0 : rig.soulColor;
                 System.arraycopy(tx, 0, tx, 1, TRAIL - 1);
                 System.arraycopy(ty, 0, ty, 1, TRAIL - 1);
-                double an = p.ang + Math.PI * 0.5;
-                // 翻转时笔尖绕着身体走
-                double r = spinning ? 26 : 0;
-                tx[0] = p.x + Math.cos(an) * r;
-                ty[0] = p.y - 32 + Math.sin(an) * r;
+                tx[0] = p.x - 6;
+                ty[0] = p.y - 58 - (p.mount != Player.NONE ? 30 : 0);
                 if (trailN < TRAIL) trailN++;
             } else if (trailN > 0) {
                 trailN--;
@@ -166,31 +238,16 @@ final class Scene {
         return (float) (wy - camY);
     }
 
-    private static float r(int c) {
-        return ((c >> 16) & 255) / 255f;
-    }
-
-    private static float gr(int c) {
-        return ((c >> 8) & 255) / 255f;
-    }
-
-    private static float b(int c) {
-        return (c & 255) / 255f;
-    }
-
-    private void rgb(int at, int c) {
-        u[at] = r(c);
-        u[at + 1] = gr(c);
-        u[at + 2] = b(c);
+    /** 前景色随昼夜变化 */
+    private int fg(int color) {
+        return Col.mul(color, col[TINT]);
     }
 
     // ================================================================ 绘制
 
     void draw(Gfx g) {
-        sky(g);
-        background(g);
-        snowfall(g, 0.45f, 46, 2.1f, 3);
-
+        Foes.light(col[TINT]);
+        backdrop(g);
         g.save();
         g.translate(cam.shakeX, cam.shakeY);
         if (cam.shakeDeg != 0) {
@@ -204,181 +261,152 @@ final class Scene {
         objects(g);
         departing(g);
         blots(g);
-        trailStroke(g);
-        particles(g); // 扬起的雪沫垫在主角身后，别盖住轮廓
+        corpses(g);
+        particles(g);
         player(g);
-        avalanche(g);
+        slash(g);
         g.restore();
-
-        snowfall(g, 1.15f, 26, 3.6f, 91);
         if (w.boost > 0) speedLines(g);
-        g.grain(a.paper, viewW, H);
+        warnings(g);
     }
 
-    // ---------------------------------------------------------------- 天与山
+    // ---------------------------------------------------------------- 背景
 
-    private void sky(Gfx g) {
-        rgb(0, col[PAPER]);
-        rgb(3, col[WASH]);
-        u[6] = 430;
-        u[7] = viewW * 0.63f;
-        u[8] = 176 + high * 0.04f;
-        u[9] = 42 - night * 10;
-        rgb(10, col[SUN]);
-        u[13] = night;
-        u[14] = (scroll * 0.0035f) % 256;
-        g.effect(Shaders.SKY, null, 0, 0, viewW, H, u, a.noise);
+    /** 方格纸：横竖线都随镜头慢慢移动 */
+    static void gridSheet(Gfx g, float width, int paper, int line, float dx, float dy) {
+        g.rect(0, 0, width, H, paper);
+        float cell = 45;
+        for (float x = -(dx % cell); x < width; x += cell) g.rect(x, 0, x + 1.7f, H, line);
+        float oy = dy % cell;
+        if (oy < 0) oy += cell;
+        for (float y = -oy; y < H; y += cell) g.rect(0, y, width, y + 1.7f, line);
     }
 
-    private void layer(Gfx g, Tex tex, float par, float top, float sy, int color) {
-        float wdt = tex.w * 1.0f, hgt = tex.h * sy;
-        float off = (scroll * par) % wdt;
-        for (float x = -off - (off < 0 ? wdt : 0); x < viewW; x += wdt) {
-            if (x + wdt > 0) g.tex(tex, x, top, x + wdt, top + hgt, color);
+    private void backdrop(Gfx g) {
+        gridSheet(g, viewW, col[PAPER], col[GRID], scroll * 0.05f, 0);
+        sun(g, viewW * (title ? 0.44f : 0.72f), title ? 118 : 160);
+        if (night > 0.02f) stars(g);
+        clouds(g);
+        hills(g, 0.07f, 452, 78, 210, col[FAR], 0.7f, 11);
+        hills(g, 0.16f, 560, 62, 150, col[NEAR], 1, 57);
+    }
+
+    private void sun(Gfx g, float x, float y) {
+        int line = Col.mix(col[SUN], col[LINE], 0.55f);
+        if (night > 0.5f) {
+            g.circle(x, y, 44, Col.a(col[SUN], 0.16f));
+            g.circle(x, y, 33, line);
+            g.circle(x, y, 30, col[SUN]);
+            g.circle(x + 12, y - 8, 5, Col.a(line, 0.35f));
+            g.circle(x - 9, y + 9, 7, Col.a(line, 0.3f));
+            return;
+        }
+        for (int i = 0; i < 12; i++) {
+            float an = i * 0.5236f + t * 0.12f, r0 = 47, r1 = i % 2 == 0 ? 64 : 57;
+            float c = (float) Math.cos(an), n = (float) Math.sin(an);
+            g.line(x + c * r0, y + n * r0, x + c * r1, y + n * r1, 5, col[SUN]);
+        }
+        g.circle(x, y, 38, line);
+        g.circle(x, y, 34.5f, col[SUN]);
+        g.circle(x - 11, y - 12, 7, Col.a(0xFFFFFFFF, 0.5f));
+    }
+
+    private void stars(Gfx g) {
+        for (int i = 0; i < 26; i++) {
+            float x = Rng.hash(i * 17L + 3) * viewW, y = 90 + Rng.hash(i * 29L + 5) * 300;
+            float k = 0.55f + 0.45f * (float) Math.sin(t * 1.6f + i * 1.9f), r = 2.4f + 3 * Rng.hash(i * 7L);
+            int c = Col.a(0xFFFFF3C4, night * k * 0.9f);
+            g.line(x - r, y, x + r, y, 2, c);
+            g.line(x, y - r, x, y + r, 2, c);
         }
     }
 
-    private void mist(Gfx g, float cy, float half, float alpha, float par) {
-        u[0] = cy;
-        u[1] = half;
-        rgb(2, Col.mix(col[PAPER], 0xFFFFFFFF, night > 0.5f ? 0.06f : 0.35f));
-        u[5] = alpha;
-        u[6] = (scroll * par * 0.16f + t * 1.4f) % 256;
-        g.effect(Shaders.MIST, null, 0, cy - half, viewW, cy + half, u, a.noise);
+    private void clouds(Gfx g) {
+        float span = viewW + 420;
+        for (int i = 0; i < 5; i++) {
+            float x = (Rng.hash(i * 41L + 9) * span + i * span / 5 - scroll * 0.035f - t * 5) % span;
+            if (x < 0) x += span;
+            x -= 210;
+            float y = 96 + Rng.hash(i * 13L + 1) * 170, k = 0.7f + 0.5f * Rng.hash(i * 23L);
+            g.save();
+            g.translate(x, y);
+            g.scale(k, k);
+            s2.reset();
+            s2.move(-70, 20).cubic(-96, 18, -92, -16, -62, -14).cubic(-58, -44, -14, -52, 0, -28).cubic(16, -46, 54, -38, 52, -12)
+                    .cubic(84, -16, 90, 18, 62, 20).close();
+            g.fill(s2, col[CLOUD]);
+            g.stroke(s2, 3.4f, col[LINE]);
+            s2.reset();
+            s2.move(-34, -6).quad(-24, -18, -10, -8);
+            g.stroke(s2, 3, Col.a(col[LINE], 0.6f));
+            g.restore();
+        }
     }
 
-    private void background(Gfx g) {
-        float lift = Math.min(36, high * 0.07f);
-        float k = 1 + (zoom - 1.1f) * 0.09f;
-        g.save();
-        g.translate(viewW / 2, 420);
-        g.scale(k, k);
-        g.translate(-viewW / 2, -420);
-        layer(g, a.mtnFar, 0.035f, 118 + lift * 0.4f, 1.18f, Col.a(col[FAR], 0.92f));
-        mist(g, 420 + lift * 0.5f, 90, 0.82f, 0.05f);
-        layer(g, a.mtnMid, 0.085f, 248 + lift * 0.65f, 1.05f, col[MID]);
-        mist(g, 520 + lift * 0.8f, 86, 0.8f, 0.11f);
-        layer(g, a.mtnNear, 0.17f, 392 + lift, 1.0f, col[NEAR]);
-        mist(g, 610 + lift, 74, 0.86f, 0.2f);
-        pineBand(g, 0.34f, 628 + lift);
-        g.restore();
-    }
-
-    /** 中景：一道淡雪坡和几丛小松 */
-    private void pineBand(Gfx g, float par, float base) {
+    /** 一层圆墩墩的小山：平涂、铅笔描边、山顶一撮雪，山脚几棵小树 */
+    private void hills(Gfx g, float par, float base, float amp, float wide, int fill, float line, int seed) {
         float off = scroll * par;
-        float step = 54;
-        int first = (int) Math.floor(off / step) - 3;
-        int n = (int) ((viewW + 260) / step) + 6;
-        int snow = Col.mix(col[SNOW], col[PAPER], 0.5f);
-        int v = 0;
-        for (int i = 0; i < n; i++) {
-            int k = first + i;
-            float x = k * step - off;
-            float y = ridge(k, base);
-            xy[v * 2] = x;
-            xy[v * 2 + 1] = y;
-            sc[v++] = Col.a(snow, 0.96f);
-            xy[v * 2] = x;
-            xy[v * 2 + 1] = H + 90;
-            sc[v++] = Col.a(Col.mix(snow, col[SHADE], 0.45f), 0.96f);
-        }
-        g.strip(xy, sc, v);
-        v = 0;
-        for (int i = 0; i < n; i++) {
-            int k = first + i;
-            float x = k * step - off;
-            float y = ridge(k, base);
-            float wd = 0.6f + 2.2f * Rng.hash(k * 5L + 2);
-            xy[v * 2] = x;
-            xy[v * 2 + 1] = y - wd * 0.4f;
-            sc[v++] = Col.a(col[NEAR], 0.42f);
-            xy[v * 2] = x;
-            xy[v * 2 + 1] = y + wd;
-            sc[v++] = Col.a(col[NEAR], 0.2f);
-        }
-        g.strip(xy, sc, v);
-        int tint = Col.a(col[NEAR], 0.46f);
-        for (int i = 0; i < n; i++) {
-            int k = first + i;
-            // 成簇：大部分格子空着
-            if (Rng.hash((k >> 2) * 911L + 5) < 0.42f) continue;
-            if (Rng.hash(k * 101L + 7) < 0.3f) continue;
-            float x = k * step - off + Rng.hash(k * 7L + 3) * step * 0.7f;
-            float y = ridge(k, base) + 5 + Rng.hash(k * 13L) * 10;
-            float scale = 0.26f + 0.24f * Rng.hash(k * 53L + 9);
-            inkPine(g, x, y, 92 * scale + 10, k, tint);
-        }
-    }
-
-    /** 远处的小松树剪影 */
-    private void inkPine(Gfx g, float x, float y, float h, int k, int color) {
+        int first = (int) Math.floor(off / wide) - 1, n = (int) (viewW / wide) + 4;
         s2.reset();
-        s2.move(x, y - h);
-        int tiers = 4;
-        for (int i = 1; i <= tiers; i++) {
-            float q = i / (float) tiers;
-            float half = h * (0.07f + 0.2f * q) * (0.85f + 0.3f * Rng.hash(k * 31L + i));
-            s2.line(x + half, y - h * (1 - q) * 0.9f - h * 0.08f);
-            if (i < tiers) s2.line(x + half * 0.36f, y - h * (1 - q) * 0.9f - h * 0.1f);
+        s2.move(-20, H + 10);
+        for (int i = 0; i <= n; i++) {
+            int k = first + i;
+            float x = k * wide - off;
+            float h = amp * (0.35f + 0.95f * Noise.hash(k, seed, 5));
+            float x1 = x + wide, low = base + 16 * Noise.hash(k, seed, 9);
+            float low2 = base + 16 * Noise.hash(k + 1, seed, 9);
+            if (i == 0) s2.line(x, low);
+            s2.cubic(x + wide * 0.22f, low - h * 0.4f, x + wide * 0.30f, low - h * 1.6f, x + wide * 0.5f, low - h * 1.6f);
+            s2.cubic(x + wide * 0.70f, low - h * 1.6f, x + wide * 0.78f, low2 - h * 0.4f, x1, low2);
         }
-        s2.line(x + h * 0.04f, y - h * 0.08f).line(x + h * 0.04f, y + 3).line(x - h * 0.04f, y + 3)
-                .line(x - h * 0.04f, y - h * 0.08f);
-        for (int i = tiers; i >= 1; i--) {
-            float q = i / (float) tiers;
-            float half = h * (0.07f + 0.2f * q) * (0.85f + 0.3f * Rng.hash(k * 37L + i));
-            if (i < tiers) s2.line(x - half * 0.36f, y - h * (1 - q) * 0.9f - h * 0.1f);
-            s2.line(x - half, y - h * (1 - q) * 0.9f - h * 0.08f);
-        }
-        s2.close();
-        g.fill(s2, color);
-    }
-
-    private static float ridge(int k, float base) {
-        return base + (float) Math.sin(k * 0.23f + 2) * 17 + (float) Math.sin(k * 0.081f) * 13;
-    }
-
-    private void snowfall(Gfx g, float par, int n, float size, int seed) {
-        int shade = col[SHADE];
-        for (int i = 0; i < n; i++) {
-            float sp = 34 + 46 * Rng.hash(seed + i * 5L);
-            float x = Rng.hash(seed + i * 3L) * viewW - scroll * par * 0.5f - t * 16
-                    + (float) Math.sin(t * 1.2f + i) * 16;
-            float y = Rng.hash(seed + i * 3L + 1) * H + t * sp;
-            x %= viewW;
-            if (x < 0) x += viewW;
-            y %= H;
-            float rr = size * (0.55f + 0.7f * Rng.hash(seed + i * 11L));
-            g.circle(x + rr * 0.25f, y + rr * 0.3f, rr, Col.a(shade, 0.34f));
-            g.circle(x, y, rr * 0.86f, Col.a(col[FLAKE], 0.92f));
-        }
-    }
-
-    private void backTrees(Gfx g) {
-        double step = 340;
-        long first = (long) Math.floor((camX - 260) / step);
-        long last = (long) Math.ceil((camX + viewW / zoom + 260) / step);
-        for (long k = first; k <= last; k++) {
-            if (Rng.hash(k * 977) < 0.45f) continue;
-            double wx = k * step + Rng.hash(k * 31) * 180;
-            if (w.ter.gap(wx) || w.ter.gap(wx - 90) || w.ter.gap(wx + 90)) continue;
-            int count = Rng.hash(k * 41) < 0.35f ? 2 : 1;
-            for (int j = count - 1; j >= 0; j--) {
-                double x = wx + j * 62;
-                float scale = (0.62f + 0.42f * Rng.hash(k * 71 + j)) * (j == 0 ? 1 : 0.7f);
-                Sprite pine = a.pines[(int) (Rng.hash(k * 29 + j) * 4) % 4];
-                pine.at(g, X(x), Y(w.ter.y(x)) + 20, (Rng.hash(k * 13 + j) - 0.5f) * 5, scale, scale,
-                        Col.a(fg(0xFFDCEBF2), j == 0 ? 0.95f : 0.8f));
+        s2.line(viewW + wide * 2, H + 10).close();
+        g.fill(s2, fill);
+        g.stroke(s2, 3.6f * line, Col.mix(fill, col[LINE], 0.75f));
+        int snow = Col.mix(col[CLOUD], fill, 0.1f), edge = Col.mix(fill, col[LINE], 0.75f);
+        for (int i = 0; i <= n; i++) {
+            int k = first + i;
+            float r = Noise.hash(k, seed, 5);
+            float x = k * wide - off + wide * 0.5f, h = amp * (0.35f + 0.95f * r), low = base + 16 * Noise.hash(k, seed, 9);
+            float y = low - h * 1.57f;
+            if (r > 0.45f) {
+                float q = wide * 0.15f;
+                s.reset();
+                s.move(x - q, y + h * 0.16f).cubic(x - q * 0.6f, y - 1, x + q * 0.6f, y - 1, x + q, y + h * 0.16f);
+                s.line(x + q * 0.45f, y + h * 0.13f).line(x + q * 0.15f, y + h * 0.34f).line(x - q * 0.2f, y + h * 0.14f)
+                        .line(x - q * 0.55f, y + h * 0.30f).close();
+                g.fill(s, snow);
+                g.stroke(s, 2.6f * line, edge);
+            }
+            if (line == 1) {
+                for (int j = 0; j < 2; j++) {
+                    if (Noise.hash(k * 3 + j, seed, 21) < 0.45f) continue;
+                    float px = k * wide - off + wide * (0.05f + 0.16f * j + 0.6f * Noise.hash(k, j, 4));
+                    float ph = 22 + 14 * Noise.hash(k, j, 6), py = base + 16 + 20 * Noise.hash(k, j, 8);
+                    s.reset();
+                    s.move(px, py - ph).line(px + ph * 0.36f, py).line(px - ph * 0.36f, py).close();
+                    g.fill(s, Col.mix(fill, 0xFF5DB08A, 0.30f));
+                    g.stroke(s, 2.6f, edge);
+                    g.line(px, py, px, py + 6, 3, edge);
+                }
             }
         }
     }
 
-    // ---------------------------------------------------------------- 雪坡
-
-    /** 前景色随昼夜变化 */
-    private int fg(int color) {
-        return Col.mul(color, col[TINT]);
+    private void backTrees(Gfx g) {
+        double step = 520;
+        long first = (long) Math.floor((camX - 260) / step);
+        long last = (long) Math.ceil((camX + viewW / zoom + 260) / step);
+        for (long k = first; k <= last; k++) {
+            if (Rng.hash(k * 977) < 0.42f) continue;
+            double x = k * step + Rng.hash(k * 31) * 220;
+            if (x < 1150 && x > 420 || w.ter.gap(x) || w.ter.gap(x - 90) || w.ter.gap(x + 90) || w.ter.ledge(x - 60, x + 60) > 0) continue;
+            float scale = 0.62f + 0.36f * Rng.hash(k * 71);
+            Sprite pine = a.pines[(int) (Rng.hash(k * 29) * 4) % 4];
+            pine.at(g, X(x), Y(w.ter.y(x)) + 16, (float) Math.sin(t * 1.1f + k) * 0.8f, scale, scale, Col.a(fg(0xFFFFFFFF), 0.5f)); // 半透明，退到背景里，不和障碍混淆
+        }
     }
+
+    // ---------------------------------------------------------------- 雪地
 
     private void terrain(Gfx g) {
         double left = camX - 90, right = camX + viewW / zoom + 90;
@@ -397,8 +425,22 @@ final class Scene {
         }
     }
 
-    private final double[] cliffX = new double[12];
-    private final float[] cliffH = new float[12], lifts = new float[OUT];
+    private void solid(Gfx g, double from, double to, float bottom) {
+        int n = w.ter.outline(from, to, ox, oy);
+        s.reset();
+        s.move(X(from), bottom);
+        for (int i = 0; i < n; i++) s.line(X(ox[i]), Y(oy[i]));
+        s.line(X(to), bottom).close();
+        g.fill(s, fg(col[SNOW]));
+        gridPaper(g, from, to, n, bottom);
+        doodles(g, from, to, n);
+        snowCap(g, n);
+        for (int i = 1; i < n; i++) {
+            if (ox[i] == ox[i - 1] && oy[i] - oy[i - 1] > 20) cliff(g, ox[i], oy[i - 1], oy[i], from, n, bottom);
+        }
+        outline(g, n);
+        tufts(g, from, to, n);
+    }
 
     private int vert(int v, float x, float y, int c) {
         xy[v * 2] = x;
@@ -418,56 +460,6 @@ final class Scene {
         double d = ox[hi] - ox[lo];
         double q = d < 1e-6 ? 0 : Math.max(0, Math.min(1, (x - ox[lo]) / d));
         return Y(oy[lo] + (oy[hi] - oy[lo]) * q);
-    }
-
-    private void solid(Gfx g, double from, double to, float bottom) {
-        int n = w.ter.outline(from, to, ox, oy);
-        // 底色：贴着地表的浅蓝，往下渐深
-        s.reset();
-        s.move(X(from), bottom);
-        for (int i = 0; i < n; i++) s.line(X(ox[i]), Y(oy[i]));
-        s.line(X(to), bottom).close();
-        g.fill(s, fg(0xFFCBE5F6));
-        // 断崖两侧的地表高度差很多，深浅直接跟着地表走会在崖下切出一条直边：
-        // lift 是“刚掉下来还没缓过来”的高度，让明暗从崖上那一侧慢慢过渡下去
-        int cliffs = 0;
-        for (double at = from - 800, l; cliffs < cliffX.length && (l = w.ter.ledge(at, to)) >= 0; at = l + Terrain.DX) {
-            cliffX[cliffs] = l;
-            cliffH[cliffs++] = (float) (w.ter.y(l) - w.ter.y(l - 0.01));
-        }
-        for (int i = 0; i < n; i++) {
-            float lift = 0;
-            boolean upper = i + 1 < n && ox[i + 1] == ox[i];
-            for (int c = 0; c < cliffs; c++) {
-                double past = ox[i] - cliffX[c];
-                if (past > -0.001 && !(upper && past < 0.001)) lift += Math.max(0, cliffH[c] - (float) past * 0.5f);
-            }
-            lifts[i] = lift;
-        }
-        int v = 0;
-        for (int i = 0; i < n; i++) {
-            float x = X(ox[i]), y = Y(oy[i]);
-            v = vert(v, x, y, Col.mix(fg(0xFFEFF8FF), fg(0xFFCBE5F6), Math.min(1, lifts[i] / 150)));
-            v = vert(v, x, y + 150, fg(0xFFCBE5F6));
-        }
-        g.strip(xy, sc, v);
-        v = 0;
-        for (int i = 0; i < n; i++) {
-            float x = X(ox[i]), y = Y(oy[i]);
-            float start = y - lifts[i] + 190, top = Math.max(y, start);
-            float deep = Math.min(1, (top - start) / 230);
-            v = vert(v, x, top, Col.a(fg(0xFF8FB6DC), deep));
-            v = vert(v, x, Math.max(top + 1, start + 230), fg(0xFF8FB6DC));
-        }
-        g.strip(xy, sc, v);
-        gridPaper(g, from, to, n, bottom);
-        doodles(g, from, to, n);
-        snowCap(g, n);
-        for (int i = 1; i < n; i++) {
-            if (ox[i] == ox[i - 1] && oy[i] - oy[i - 1] > 20) cliff(g, ox[i], oy[i - 1], oy[i], from, n, bottom);
-        }
-        outline(g, n);
-        tufts(g, from, to, n);
     }
 
     /** 方格纸：横线竖线都只画在雪里，随地面一起移动 */
@@ -498,8 +490,8 @@ final class Scene {
 
     /** 雪里随手画的小涂鸦：雪花、星星、石子、小鱼骨、螺旋 */
     private void doodles(Gfx g, double from, double to, int n) {
-        double cell = 150;
-        int c = Col.a(fg(0xFF5E86AE), 0.62f);
+        double cell = 330;
+        int c = Col.a(fg(0xFF7FA9CC), 0.55f);
         for (long k = (long) Math.floor(from / cell); k * cell < to; k++) {
             double wx = k * cell + 20 + Rng.hash(k * 19) * 90;
             if (wx < from + 24 || wx > to - 24) continue;
@@ -674,7 +666,7 @@ final class Scene {
 
     /** 雪里冒出来的草叶和小花 */
     private void tufts(Gfx g, double from, double to, int n) {
-        double cell = 230;
+        double cell = 420;
         int ink = fg(INKC);
         for (long k = (long) Math.floor(from / cell); k * cell < to; k++) {
             double wx = k * cell + 30 + Rng.hash(k * 43) * 160;
@@ -769,50 +761,40 @@ final class Scene {
         }
     }
 
-    // ---------------------------------------------------------------- 物件
+    // ---------------------------------------------------------------- 物件与敌人
 
     private void objects(Gfx g) {
         double left = camX - 520, right = camX + viewW / zoom + 220;
         for (int i = 0; i < w.ents.size(); i++) {
             Entity e = w.ents.get(i);
-            if (e.dead || e.right() < left || e.x > right) continue;
+            if (e.right() < left || e.x > right) continue;
+            if (e.type == Entity.PLAT) {
+                g.save();
+                g.translate(X(e.x), Y(e.y));
+                if (e.dead) g.rotate(Math.min(18, e.t * 14));
+                Foes.plat(g, (float) (e.x2 - e.x), e.kind, t, e.awake && !e.dead ? e.t : 0, e.seed);
+                g.restore();
+            }
+            if (e.dead) continue;
             if (e.type == Entity.CABIN) cabin(g, e);
             else if (e.type == Entity.FLAGS) flags(g, e);
         }
         for (int i = 0; i < w.ents.size(); i++) {
             Entity e = w.ents.get(i);
-            if (e.dead || e.x < left || e.x > right) continue;
-            if (e.type == Entity.CABIN || e.type == Entity.FLAGS) continue;
-            float x = X(e.x), y = Y(e.y);
+            if (e.dead || e.wide() || e.x < left || e.x > right) continue;
+            float x = X(e.x), y = Y(e.y), gy = Y(w.ter.y(e.x));
             float slope = (float) Math.toDegrees(w.ter.angle(e.x));
-            int tint = col[TINT];
-            if (e.type == Entity.ROCK || e.type == Entity.STUMP) shadow(g, x, y, e.r * 1.4f);
             switch (e.type) {
                 case Entity.ROCK: {
-                    float k = e.r / 29f;
-                    a.rocks[(int) (e.seed * 3) % 3].at(g, x, y, slope, k, k, tint);
+                    shadow(g, x, y, e.r * 1.4f);
+                    float k = e.r / 29f * (1 + e.flash * 0.12f);
+                    a.rocks[(int) (e.seed * 3) % 3].at(g, x, y, slope, k, k, col[TINT]);
                     break;
                 }
                 case Entity.STUMP: {
+                    shadow(g, x, y, e.r * 1.4f);
                     float k = e.r / 23f;
-                    a.stump.at(g, x, y, slope, k, k, tint);
-                    break;
-                }
-                case Entity.SNOWMAN:
-                    shadow(g, x, y, 30);
-                    a.snowmen[(int) (e.seed * 3) % 3].at(g, x, y + 2, (float) Math.sin(t * 1.7f + e.seed * 9) * 2.2f,
-                            0.9f, 0.9f, tint);
-                    break;
-                case Entity.BELL: {
-                    float ph = t * 4.2f + e.seed * 3;
-                    a.glow.at(g, x, y, 0, 0.7f, 0.7f, Col.a(0xFFFFD34D, 0.7f));
-                    float swing = (float) Math.sin(ph) * 16;
-                    g.save();
-                    g.translate(x, y - 15 + (float) Math.sin(ph * 0.5f) * 2);
-                    g.rotate(swing);
-                    g.translate(0, 15);
-                    a.bell.draw(g, tint);
-                    g.restore();
+                    a.stump.at(g, x, y, slope, k, k, col[TINT]);
                     break;
                 }
                 case Entity.MOUNT:
@@ -821,14 +803,111 @@ final class Scene {
                 case Entity.POWER:
                     power(g, e, x, y);
                     break;
+                case Entity.PENCIL:
+                    if (!e.awake) break;
+                    foe(g, e.type, e, x, y, e.t, e.seed, e.flash, false);
+                    break;
                 default:
+                    if (e.type != Entity.SHEET && e.type != Entity.BALL && !w.ter.gap(e.x)) {
+                        shadow(g, x, gy, 26 * (1 - Math.min(0.6f, (gy - y) / 260)));
+                    }
+                    foe(g, e.type, e, x, y, e.type == Entity.SHEET ? t : e.t, e.seed, e.flash, false);
                     break;
             }
         }
     }
 
+    private void foe(Gfx g, int type, Entity e, float x, float y, float time, float seed, float flash, boolean ko) {
+        g.save();
+        g.translate(x, y);
+        // 画面比判定框大一圈：看得清，擦边也不冤
+        if (type != Entity.SHEET && type != Entity.SNOWMAN) g.scale(1.2f, 1.2f);
+        switch (type) {
+            case Entity.ERASER:
+                Foes.eraser(g, t, ko ? 0 : (float) (w.ter.y(e.x) - e.y), seed, ko);
+                break;
+            case Entity.PLANE:
+                Foes.plane(g, t, seed, ko);
+                break;
+            case Entity.PIN:
+                Foes.pin(g, ko ? 0 : time, ko);
+                break;
+            case Entity.PENCIL:
+                Foes.pencil(g, t, ko);
+                break;
+            case Entity.CRAB: {
+                boolean open = !ko && World.jaws(e);
+                float snap = ko ? 0 : Math.max(0, 1 - (e.t % 0.75f) * 7);
+                if (flash > 0) g.rotate(flash * 9);
+                Foes.crab(g, t, open, snap, ko);
+                break;
+            }
+            case Entity.SNOWMAN: {
+                float u = ko ? 0 : e.t / World.THROW; // 后仰蓄力，再往前一甩
+                float lean = ko ? 0 : u > 0.7f ? 13 * Noise.smooth(0.7f, 0.95f, u) : u < 0.14f ? -15 * (1 - u / 0.14f) : 0;
+                a.snowmen[(int) (seed * 3) % 3].at(g, 0, 2, lean, -0.94f, 0.94f, col[TINT]);
+                if (!ko && u > 0.35f) {
+                    g.save();
+                    g.translate(-30 + lean * 0.9f, -62 - lean);
+                    Foes.snowball(g, 0, false, soul);
+                    g.restore();
+                }
+                break;
+            }
+            case Entity.BALL:
+                Foes.snowball(g, time, e.mine, soul);
+                break;
+            case Entity.SHEET:
+                Foes.sheet(g, t, seed);
+                break;
+            default:
+                break;
+        }
+        g.restore();
+    }
+
+    private void corpses(Gfx g) {
+        for (Fx.Corpse c : w.fx.corpses) {
+            if (c.t > 1.4f) continue;
+            float squash = c.spin < 100 ? Noise.smooth(0, 0.08f, c.t) * 0.72f : 0; // 踩扁
+            if (squash > 0 && c.t > 0.5f) continue;
+            g.save();
+            g.translate(X(c.x), Y(c.y));
+            g.rotate(squash > 0 ? 0 : c.rot);
+            g.scale(1 + squash * 0.7f, 1 - squash);
+            if (squash == 0 && c.type != Entity.PLANE && c.type != Entity.PENCIL) g.translate(0, 28);
+            foe(g, c.type, null, 0, 0, c.t, c.seed, 0, true);
+            g.restore();
+        }
+    }
+
+    /** 屏幕右缘的预警：一道虚线和一个感叹号，画在铅笔将要飞过的高度 */
+    private void warnings(Gfx g) {
+        for (int i = 0; i < w.ents.size(); i++) {
+            Entity e = w.ents.get(i);
+            if (e.dead || e.type != Entity.PENCIL || e.awake || e.t <= 0) continue;
+            float u = e.t / 0.62f;
+            float y = (float) (w.ter.y(w.p.x + 260) - e.home - camY) * zoom;
+            int red = 0xFFE8473C;
+            float px = (float) (w.p.x + 60 - camX) * zoom;
+            for (float x = viewW - 90; x > px; x -= 44) {
+                float al = Noise.smooth(0, 1, u * 2.2f - (viewW - x) / viewW) * (1 - Noise.smooth(0.85f, 1, u));
+                if (al > 0.02f) g.line(x, y, x - 22, y, 5, Col.a(red, al * 0.75f));
+            }
+            float k = 1 + 0.16f * (float) Math.sin(e.t * 34);
+            g.save();
+            g.translate(viewW - 58, y);
+            g.scale(k, k);
+            g.circle(0, 0, 31, INKC);
+            g.circle(0, 0, 27, red);
+            g.line(0, -13, 0, 3, 7, 0xFFFFFFFF);
+            g.circle(0, 14, 4.2f, 0xFFFFFFFF);
+            g.restore();
+        }
+    }
+
     private void shadow(Gfx g, float x, float y, float rad) {
-        a.glow.at(g, x, y + 4, 0, rad / 22f, rad / 90f, Col.a(fg(0xFF35507A), 0.5f));
+        a.glow.at(g, x, y + 4, 0, rad / 22f, rad / 90f, Col.a(fg(0xFF35507A), 0.45f));
     }
 
     private void cabin(Gfx g, Entity e) {
@@ -921,53 +1000,89 @@ final class Scene {
     private void wildMount(Gfx g, Entity e, float x, float y, float slope) {
         float ph = t * 9 + e.seed * 7;
         float pulse = 0.5f + 0.5f * (float) Math.sin(t * 5);
-        a.glow.at(g, x, y - 46, 0, 3.6f, 2.9f, Col.a(0xFFFFD34D, 0.45f + 0.25f * pulse));
         shadow(g, x, y, 52);
         g.save();
         g.translate(x, y);
         g.rotate(slope);
-        int tint = col[TINT];
-        switch (e.kind) {
+        mount(g, e.kind, ph, true, t, 0, col[TINT], true);
+        g.restore();
+        // 指示箭头
+        float ay = y - 150 - pulse * 12 - (e.kind == Player.KITE ? 14 : 0);
+        s2.reset();
+        s2.move(x - 8, ay - 18).line(x + 8, ay - 18).line(x + 8, ay).line(x + 20, ay).line(x, ay + 22)
+                .line(x - 20, ay).line(x - 8, ay).close();
+        g.fill(s2, 0xFF7CC944);
+        g.stroke(s2, 3.6f, INKC);
+    }
+
+    /** 画一只坐骑（不含主角），脚底在原点 */
+    private void mount(Gfx g, int kind, float phase, boolean grounded, float time, double spin, int tint, boolean wild) {
+        switch (kind) {
             case Player.YAK:
-                Rig.yak(g, a, ph, true, t, tint);
+                Mounts.yak(g, a, phase, grounded, time, tint);
                 break;
             case Player.HARE:
-                Rig.hare(g, a, ph, true, true, t, tint);
+                Mounts.hare(g, a, phase, grounded, wild, time, tint);
                 break;
             case Player.WOK:
-                Rig.wokBack(g, a, 0, tint);
-                Rig.wokFront(g, a, 0, t, tint);
+                Mounts.wokBack(g, a, tint);
+                Mounts.wokFront(g, a, spin, time, tint);
                 break;
             default:
                 g.line(0, 0, 0, -44, 9, fg(INKC));
                 g.line(0, 0, 0, -44, 5, fg(0xFFB57F4C));
                 g.translate(0, -78);
-                g.rotate((float) Math.sin(t * 3) * 8);
+                g.rotate((float) Math.sin(time * 3) * 8);
                 g.scale(0.66f, 0.66f);
-                Rig.kite(g, a, t, tint);
+                Mounts.kite(g, a, time, tint);
                 break;
         }
-        g.restore();
-        // 指示箭头
-        float ay = y - 140 - pulse * 10 - (e.kind == Player.KITE ? 14 : 0);
-        s2.reset();
-        s2.move(x - 7, ay - 14).line(x + 7, ay - 14).line(x + 7, ay).line(x + 16, ay).line(x, ay + 18)
-                .line(x - 16, ay).line(x - 7, ay).close();
-        g.fill(s2, 0xFFFF6A55);
-        g.stroke(s2, 3, INKC);
-        g.line(x - 3, ay - 10, x - 3, ay - 2, 2.6f, 0xFFFFFFFF);
     }
 
     private void power(Gfx g, Entity e, float x, float y) {
         float ph = t * 2.6f + e.seed * 6;
-        y += (float) Math.sin(ph) * 6;
-        a.glow.at(g, x, y, 0, 1.7f, 1.7f, Col.a(0xFFFFD34D, 0.55f));
-        g.circle(x, y, 27, INKC);
-        g.circle(x, y, 24, 0xFFFFFFFF);
-        a.ring.at(g, x, y, t * 46, 0.5f, 0.5f, 0xFF5CC0EC);
-        Sprite item = e.kind == Entity.MAGNET ? a.magnet : e.kind == Entity.SHIELD ? a.amulet : a.bowl;
-        float dy = e.kind == Entity.SOUP ? -2 : e.kind == Entity.SHIELD ? -3 : 0;
-        item.at(g, x, y + dy, (float) Math.sin(ph * 0.7f) * 7, 0.92f, 0.92f, 0xFFFFFFFF);
+        y += (float) Math.sin(ph) * 7;
+        float k = 1 + 0.05f * (float) Math.sin(t * 6);
+        g.save();
+        g.translate(x, y);
+        g.scale(k, k);
+        for (int i = 0; i < 8; i++) {
+            float an = i * 0.7854f + t * 0.7f;
+            g.line((float) Math.cos(an) * 41, (float) Math.sin(an) * 41, (float) Math.cos(an) * 50, (float) Math.sin(an) * 50, 4, 0xFFFFC93D);
+        }
+        g.circle(0, 0, 34, INKC);
+        g.circle(0, 0, 30.5f, e.kind == Entity.HEART ? 0xFFFFE3E6 : e.kind == Entity.SHIELD ? 0xFFDDF2FF : 0xFFFFF0CC);
+        if (e.kind == Entity.HEART) heart(g, s2, 0, 1, 17, 0xFFE8473C, INKC, 3.2f);
+        else if (e.kind == Entity.SHIELD) shieldIcon(g, s2, 0, 0, 17, 0xFF4FA6E8, INKC, 3.2f);
+        else bolt(g, s2, 0, 0, 18, 0xFFFFC93D, INKC, 3.2f);
+        g.restore();
+    }
+
+    static void heart(Gfx g, Shape p, float x, float y, float r, int color, int line, float lw) {
+        p.reset();
+        p.move(x, y + r * 0.92f).cubic(x - r * 1.5f, y - r * 0.1f, x - r * 0.9f, y - r * 1.15f, x, y - r * 0.38f)
+                .cubic(x + r * 0.9f, y - r * 1.15f, x + r * 1.5f, y - r * 0.1f, x, y + r * 0.92f).close();
+        g.fill(p, color);
+        g.stroke(p, lw, line);
+    }
+
+    static void shieldIcon(Gfx g, Shape p, float x, float y, float r, int color, int line, float lw) {
+        p.reset();
+        p.move(x, y - r).quad(x + r * 0.5f, y - r * 0.62f, x + r * 0.9f, y - r * 0.66f)
+                .cubic(x + r * 0.95f, y + r * 0.25f, x + r * 0.5f, y + r * 0.75f, x, y + r)
+                .cubic(x - r * 0.5f, y + r * 0.75f, x - r * 0.95f, y + r * 0.25f, x - r * 0.9f, y - r * 0.66f)
+                .quad(x - r * 0.5f, y - r * 0.62f, x, y - r).close();
+        g.fill(p, color);
+        g.stroke(p, lw, line);
+        g.line(x - r * 0.42f, y - r * 0.26f, x - r * 0.36f, y + r * 0.2f, lw, 0x99FFFFFF);
+    }
+
+    static void bolt(Gfx g, Shape p, float x, float y, float r, int color, int line, float lw) {
+        p.reset();
+        p.move(x + r * 0.22f, y - r).line(x - r * 0.62f, y + r * 0.16f).line(x - r * 0.06f, y + r * 0.16f)
+                .line(x - r * 0.24f, y + r).line(x + r * 0.62f, y - r * 0.22f).line(x + r * 0.06f, y - r * 0.22f).close();
+        g.fill(p, color);
+        g.stroke(p, lw, line);
     }
 
     private void departing(Gfx g) {
@@ -980,24 +1095,211 @@ final class Scene {
         if (w.departKind == Player.KITE) {
             g.translate(X(w.departX + w.departT * 420), Y(w.departY - 130 - w.departT * 340));
             g.rotate(w.departT * 40);
-            Rig.kite(g, a, t, tint);
+            Mounts.kite(g, a, t, tint);
         } else {
             g.translate(X(x), Y(w.ter.y(x)) - (w.departKind == Player.WOK ? w.departT * 90 : 0));
             g.rotate((float) Math.toDegrees(w.ter.angle(x)));
-            if (w.departKind == Player.YAK) Rig.yak(g, a, t * 14, true, t, tint);
-            else if (w.departKind == Player.HARE) Rig.hare(g, a, t * 16, true, true, t, tint);
-            else {
+            if (w.departKind == Player.WOK) {
                 g.translate(0, -18);
                 g.rotate(w.departT * 420);
                 g.translate(0, 18);
-                Rig.wokBack(g, a, w.departT * 9, tint);
-                Rig.wokFront(g, a, w.departT * 9, t, tint);
             }
+            mount(g, w.departKind, t * 15, true, t, w.departT * 9, tint, true);
         }
         g.restore();
     }
 
     // ---------------------------------------------------------------- 主角与特效
+
+    private void trailRibbon(Gfx g) {
+        if (trailN < 3) return;
+        float wide = w.boost > 0 ? 44 : 24;
+        for (int pass = 0; pass < 2; pass++) {
+            int v = 0;
+            int c = pass == 0 ? soul : Col.mix(soul, 0xFFFFFFFF, 0.65f);
+            float k = pass == 0 ? 1 : 0.42f;
+            for (int i = 0; i < trailN; i++) {
+                int j = Math.max(0, i - 1), m = Math.min(trailN - 1, i + 1);
+                float dx = (float) (tx[m] - tx[j]), dy = (float) (ty[m] - ty[j]);
+                float d = (float) Math.sqrt(dx * dx + dy * dy) + 1e-3f;
+                float q = i / (float) (TRAIL - 1);
+                float wd = wide * k * (float) Math.pow(1 - q, 0.8) * (0.86f + 0.28f * Noise.value(i * 0.8f - t * 16, pass, 2));
+                float x = X(tx[i]), y = Y(ty[i]) + (float) Math.sin(i * 0.5f - t * 18) * 5 * q;
+                v = vert(v, x - dy / d * wd, y + dx / d * wd, Col.a(c, (pass == 0 ? 0.42f : 0.55f) * (1 - q)));
+                v = vert(v, x + dy / d * wd, y - dx / d * wd, Col.a(c, (pass == 0 ? 0.42f : 0.55f) * (1 - q)));
+            }
+            g.strip(xy, sc, v);
+        }
+    }
+
+    /** 化烟穿到对岸 */
+    private void warpRibbon(Gfx g) {
+        if (warpT > 0.55f) return;
+        float head = Noise.smooth(0, 0.22f, warpT), tail = Noise.smooth(0.12f, 0.55f, warpT);
+        int v = 0;
+        for (int i = 0; i <= 24; i++) {
+            float q = tail + (head - tail) * i / 24f;
+            float x = X(warpX0 + (warpX1 - warpX0) * q), y = Y(warpY0 + (warpY1 - warpY0) * q) - 60
+                    - (float) Math.sin(q * Math.PI) * 170;
+            float wd = 26 * (float) Math.sin(Math.PI * Math.min(1, i / 24f * 0.9f + 0.05f)) * (0.7f + 0.6f * Noise.value(i * 0.7f, t * 12, 4));
+            v = vert(v, x, y - wd, Col.a(soul, 0.7f));
+            v = vert(v, x, y + wd, Col.a(Col.mix(soul, 0xFF140E22, 0.6f), 0.75f));
+        }
+        g.strip(xy, sc, v);
+    }
+
+    private void player(Gfx g) {
+        Player p = w.p;
+        float px = X(p.x), py = Y(p.y);
+        warpRibbon(g);
+        if (p.grounded && !w.over && p.mount != Player.KITE) {
+            shadow(g, px, py, p.mount == Player.NONE ? 42 : 60);
+        } else if (!w.ter.gap(p.x) && !w.over) {
+            float gy = Y(w.ter.y(p.x));
+            float near = 1 - Math.min(1, (gy - py) / 360);
+            shadow(g, px, gy, 18 + 26 * near);
+        }
+        if (w.boost > 0) {
+            float k = 5.4f + (float) Math.sin(t * 20) * 0.3f;
+            a.glow.at(g, px, py - 60, 0, k, k * 0.85f, Col.a(soul, 0.42f));
+        }
+        if (night > 0.02f && w.boost <= 0 && !w.over) { // 夜里垫一层柔光，把深色的人衬出来
+            a.glow.at(g, px, py - 58 - (p.mount == Player.NONE ? 0 : 40), 0, 4.6f, 4.2f, Col.a(Col.mix(soul, 0xFFFFFFFF, 0.5f), 0.34f * night * fade));
+        }
+        trailRibbon(g);
+        float al = fade;
+        if (p.invuln > 0 && w.boost <= 0 && p.hurtT > 0.12f && !w.over) al *= 0.62f + 0.38f * (float) Math.sin(t * 24);
+        if (al <= 0.01f && power < 0.02f) return;
+
+        float hx = px, hy = py, k = HERO, deg = 0;
+        int beast = Col.a(col[TINT], Math.min(1, al + 0.15f));
+        if (p.mount != Player.NONE) {
+            k = SEATED;
+            deg = (float) Math.toDegrees(p.ang);
+            if (p.mount == Player.KITE) {
+                g.save();
+                g.translate(px, py - 150);
+                g.rotate(deg * 0.6f);
+                g.line(8, 50, 0, 20, 2.4f, fg(INKC));
+                Mounts.kite(g, a, t, beast);
+                g.restore();
+            } else {
+                g.save();
+                g.translate(px, py);
+                g.rotate(deg);
+                if (p.mount == Player.WOK) Mounts.wokBack(g, a, beast);
+                else mount(g, p.mount, p.mount == Player.YAK ? p.stride * 1.6f : p.stride, p.grounded, t, 0, beast, false);
+                g.restore();
+                float r = (float) p.ang, sx = Mounts.seatX(p.mount), sy = Mounts.seatY(p.mount) + Mounts.bob(p.mount, p.stride, p.grounded);
+                hx = px + sx * (float) Math.cos(r) - sy * (float) Math.sin(r);
+                hy = py + sx * (float) Math.sin(r) + sy * (float) Math.cos(r);
+            }
+        }
+        g.save();
+        g.translate(hx, hy);
+        float smoke = p.mount == Player.NONE ? 1 : 0.8f;
+        aura.draw(g, soul, smoke, rig.breath(), a.noise, false, night);
+        if (al > 0.01f) {
+            g.save();
+            g.scale(k, k);
+            // 主角只受一小半环境色，夜里靠死气的亮边衬出来
+            rig.draw(g, Col.a(Col.mix(0xFFFFFFFF, col[TINT], 0.25f), al), soul);
+            g.restore();
+        }
+        aura.draw(g, soul, smoke, rig.breath(), a.noise, true, night);
+        g.restore();
+        if (p.mount == Player.WOK) {
+            g.save();
+            g.translate(px, py);
+            g.rotate(deg);
+            Mounts.wokFront(g, a, p.wokSpin, t, beast);
+            g.restore();
+        }
+        if (w.shield && !w.over) {
+            float r = (p.mount == Player.YAK ? 118 : 82) + 2.5f * (float) Math.sin(t * 4), cy = py - 58;
+            g.circle(px, cy, r, 0x264FC3F7);
+            for (int i = 0; i < 3; i++) arc(g, px, cy, r, t * 1.4f + i * 2.094f, 1.5f, 5, 0xFF4FA6E8);
+        }
+        if (p.hurtT < 1.1f && !w.over && p.hurtT > 0.1f) {
+            float q = Math.min(1, (1.1f - p.hurtT) * 4);
+            for (int i = 0; i < 3; i++) {
+                float an = t * 7 + i * 2.0944f;
+                a.stars[i % 2].at(g, px + 10 + (float) Math.cos(an) * 34, py - 140 + (float) Math.sin(an) * 10,
+                        (float) Math.sin(an * 2) * 20, 0.26f * q, 0.26f * q, 0xFFFFFFFF);
+            }
+        }
+    }
+
+    private void arc(Gfx g, float cx, float cy, float r, float from, float sweep, float width, int color) {
+        s2.reset();
+        for (int i = 0; i <= 14; i++) {
+            float an = from + sweep * i / 14;
+            float x = cx + (float) Math.cos(an) * r, y = cy + (float) Math.sin(an) * r;
+            if (i == 0) s2.move(x, y);
+            else s2.line(x, y);
+        }
+        g.stroke(s2, width, color);
+    }
+
+    // 三式斩击的起止角（度，0 朝前、正朝下）与弧的扁度
+    private static final float[][] SLASH = {{-150, 42, 1}, {66, -122, 1}, {200, -170, 0.34f}};
+
+    /** 爪风：底下一片往里淡出去的扫光，上面三道并排的爪痕，两头尖、白热芯 */
+    private void slash(Gfx g) {
+        Player p = w.p;
+        if (p.swing < 0 || p.swingT > 0.36f || w.over) return;
+        float u = p.swingT / 0.36f;
+        float head = 1 - (1 - Math.min(1, u * 2.3f)) * (1 - Math.min(1, u * 2.3f)), tail = Noise.smooth(0.2f, 0.95f, u);
+        if (head - tail < 0.02f) return;
+        float[] f = SLASH[p.swing];
+        float a0 = (float) Math.toRadians(f[0]), a1 = (float) Math.toRadians(f[1]);
+        float lift = p.mount == Player.NONE ? 0 : 44;
+        float cx = X(p.x) + (p.swing == 2 ? 8 : 30), cy = Y(p.y) - 62 - lift;
+        float big = (p.mount == Player.NONE ? 1 : 1.18f) * (0.94f + 0.12f * u);
+        float al = 1 - Noise.smooth(0.7f, 1, u);
+        int n = 26, v = 0;
+        for (int i = 0; i <= n; i++) {
+            float q = i / (float) n, an = a0 + (a1 - a0) * (tail + (head - tail) * q);
+            float c = (float) Math.cos(an), k = (float) Math.sin(an) * f[2];
+            float r1 = 112 * big, r0 = r1 - 74 * big * (float) Math.sin(Math.PI * Math.min(1, 0.12f + q * 0.8f));
+            float glow = al * 0.62f * q * Math.min(1, (1 - q) * 7);
+            v = vert(v, cx + c * r1, cy + k * r1, Col.a(soul, glow));
+            v = vert(v, cx + c * r0, cy + k * r0, Col.a(soul, 0));
+        }
+        g.strip(xy, sc, v);
+        for (int claw = 0; claw < 3; claw++) {
+            float r = (112 - claw * 17) * big, late = claw == 1 ? 0 : 0.10f;
+            float from = tail + late * (head - tail), to = head - late * 0.8f * (head - tail);
+            for (int pass = 0; pass < 2; pass++) {
+                float wide = (claw == 1 ? 13 : 9) * big * (pass == 0 ? 1 : 0.42f);
+                s2.reset();
+                for (int side = 0; side < 2; side++) {
+                    for (int i = 0; i <= n; i++) {
+                        float q = side == 0 ? i / (float) n : 1 - i / (float) n;
+                        float an = a0 + (a1 - a0) * (from + (to - from) * q);
+                        // 越靠前越厚，到尖端猛地收住
+                        float thick = wide * (float) (Math.pow(q, 0.75) * Math.pow(1 - q, 0.32) * 1.55);
+                        float rr = r + (side == 0 ? thick * 0.5f : -thick * 0.5f);
+                        float x = cx + (float) Math.cos(an) * rr, y = cy + (float) Math.sin(an) * rr * f[2];
+                        if (side == 0 && i == 0) s2.move(x, y);
+                        else s2.line(x, y);
+                    }
+                }
+                s2.close();
+                g.fill(s2, Col.a(pass == 0 ? Col.mix(soul, 0xFF1A0D33, 0.18f) : 0xFFFFFFFF, al));
+            }
+        }
+    }
+
+    private void speedLines(Gfx g) {
+        int c = Col.mix(col[PAPER], soul, 0.5f);
+        for (int i = 0; i < 16; i++) {
+            float sp = 1700 + 900 * Rng.hash(i * 5L);
+            float x = viewW + 200 - (t * sp + Rng.hash(i * 3L) * 2400) % (viewW + 700);
+            float y = 90 + Rng.hash(i * 11L + 2) * 560;
+            g.line(x, y, x + 120 + 120 * Rng.hash(i * 13L), y, 3.4f, Col.a(c, 0.5f * Math.min(1, w.boost)));
+        }
+    }
 
     /** 漫画式爆炸框：弹出来、很快淡掉 */
     private void blots(Gfx g) {
@@ -1009,59 +1311,6 @@ final class Scene {
             float al = 1 - Noise.smooth(0.22f, 0.55f, age);
             float k = bsize[i] * 0.72f * (0.35f + 0.65f * grow) * (1 + age * 0.25f);
             a.splats[bkind[i]].at(g, X(bx[i]), Y(by[i]), brot[i] * 0.2f, k, k, Col.a(bcol[i], al));
-        }
-    }
-
-    private void trailStroke(Gfx g) {
-        if (trailN < 3) return;
-        int v = 0;
-        for (int i = 0; i < trailN; i++) {
-            int j = Math.max(0, i - 1), k = Math.min(trailN - 1, i + 1);
-            float dx = (float) (tx[k] - tx[j]), dy = (float) (ty[k] - ty[j]);
-            float d = (float) Math.sqrt(dx * dx + dy * dy) + 1e-3f;
-            float q = i / (float) (TRAIL - 1);
-            float wd = (w.boost > 0 ? 17 : 9) * (float) Math.sin(Math.PI * Math.min(1, q * 0.85f + 0.12f));
-            float fray = 0.8f + 0.4f * Noise.value(i * 1.3f, t * 9, 2);
-            float x = X(tx[i]), y = Y(ty[i]);
-            v = vert(v, x - dy / d * wd * fray, y + dx / d * wd * fray, Col.a(trailCol, 0.72f * (1 - q)));
-            v = vert(v, x + dy / d * wd * 0.55f, y - dx / d * wd * 0.55f, Col.a(trailCol, 0.2f * (1 - q)));
-        }
-        g.strip(xy, sc, v);
-    }
-
-    private void player(Gfx g) {
-        Player p = w.p;
-        float px = X(p.x), py = Y(p.y);
-        if (p.grounded && !w.over && p.mount != Player.KITE) {
-            shadow(g, px, py, p.mount == Player.NONE ? 40 : 60);
-        } else if (!w.ter.gap(p.x) && !w.over) {
-            float gy = Y(w.ter.y(p.x));
-            float near = 1 - Math.min(1, (gy - py) / 360);
-            shadow(g, px, gy, 18 + 26 * near);
-        }
-        if (w.boost > 0) {
-            float k = 4.2f + (float) Math.sin(t * 20) * 0.25f;
-            a.glow.at(g, px, py - 46, 0, k, k * 0.85f, Col.a(0xFFFFC93D, 0.65f));
-        }
-        if (w.magnet > 0) {
-            float q = (t * 1.5f) % 1f;
-            float k = (110 * (1 - q) + 30) / 60f;
-            a.ring.at(g, px, py - 46, t * 90, k, k, Col.a(0xFFFF6A55, q * 0.75f));
-        }
-        boolean blink = p.invuln > 0 && p.tumble <= 0 && w.boost <= 0 && ((int) (t * 13) & 1) == 0;
-        rig.draw(g, a, w, px, py, col[TINT], blink, title);
-        if (w.shield && !w.over) {
-            float k = (p.mount == Player.YAK ? 108 : 72) / 60f;
-            float cy = py - 46;
-            a.glow.at(g, px, cy, 0, k * 2.1f, k * 2.1f, Col.a(0xFF5CC0EC, 0.3f));
-            a.ring.at(g, px, cy, t * 70, k, k, Col.a(0xFF5CC0EC, 0.8f + 0.2f * (float) Math.sin(t * 4)));
-        }
-        if (p.tumble > 0 && !rig.crashing() || p.tumble > 0 && p.tumble < 0.5f) {
-            for (int i = 0; i < 3; i++) {
-                float an = t * 6 + i * 2.0944f;
-                a.stars[i % 2].at(g, px + (float) Math.cos(an) * 30, py - 112 + (float) Math.sin(an) * 9,
-                        (float) Math.sin(an * 2) * 20, 0.24f, 0.24f, 0xFFFFFFFF);
-            }
         }
     }
 
@@ -1109,143 +1358,6 @@ final class Scene {
                 default:
                     break;
             }
-        }
-    }
-
-    // ---------------------------------------------------------------- 雪崩
-
-    private static float waveHeight(float d, float h) {
-        return h * (1 - (float) Math.exp(-Math.max(0, d + 40) / 120f));
-    }
-
-    private float groundAt(float x) {
-        return Y(w.ter.y(camX + x));
-    }
-
-    private static final int PUFFS = 34;
-    private final float[] ax = new float[PUFFS], ay = new float[PUFFS], ar = new float[PUFFS];
-
-    /** 云朵一样翻滚的涂鸦雪崩：先整团描墨边，再填白，最后画脸 */
-    private void avalanche(Gfx g) {
-        if (!w.running) return;
-        float front = X(w.ax);
-        if (front < -190) return;
-        front = Math.min(front, viewW / zoom + 520);
-        float bottom = H / zoom + 160;
-        float height = 350;
-        float left = -140;
-        int ink = fg(INKC), white = fg(0xFFFFFFFF), shade = fg(0xFFC4E0F6);
-        int n = 0;
-        // 浪脊上的云团
-        for (int i = 0; i < 22 && n < PUFFS; i++) {
-            float d = 34 + i * 52;
-            float x = front - d;
-            if (x < left - 80) break;
-            float roll = t * 3.2f + i * 1.9f;
-            ax[n] = x + (float) Math.cos(roll) * 9;
-            ay[n] = groundAt(x) - waveHeight(d, height) + (float) Math.sin(roll) * 11 + 26;
-            ar[n++] = 40 + 24 * Rng.hash(i * 7L + 1);
-        }
-        // 浪头从高到低
-        for (int i = 0; i < 6 && n < PUFFS; i++) {
-            float q = i / 5f;
-            float roll = t * 5 + i * 2.3f;
-            float x = front - 62 + q * 44;
-            ax[n] = x + (float) Math.cos(roll) * 8;
-            ay[n] = groundAt(front - 30) - (1 - q) * 112 - 4 + (float) Math.sin(roll) * 7;
-            ar[n++] = 30 + 16 * q;
-        }
-        s.reset();
-        s.move(left, bottom);
-        s.line(left, groundAt(left) - waveHeight(front - left, height) + 30);
-        for (float x = left + 40; x < front - 36; x += 40) {
-            s.line(x, groundAt(x) - waveHeight(front - x, height) + 30);
-        }
-        s.line(front - 36, groundAt(front - 36) - 40);
-        for (float x = front - 36; x > left; x -= 60) s.line(x, groundAt(x) + 50);
-        s.close();
-        for (int i = 0; i < n; i++) g.circle(ax[i], ay[i], ar[i] + 5, ink);
-        g.stroke(s, 9, ink);
-        g.fill(s, white);
-        for (int i = 0; i < n; i++) g.circle(ax[i], ay[i], ar[i], white);
-        // 云团内侧的浅蓝卷纹
-        for (int i = 0; i < n; i += 2) {
-            s2.reset();
-            float spin = t * 2.4f + i;
-            for (int k = 0; k <= 16; k++) {
-                float an = spin + k * 0.36f;
-                float rr = ar[i] * (0.22f + 0.45f * k / 16f);
-                float x = ax[i] + (float) Math.cos(an) * rr, y = ay[i] + 6 + (float) Math.sin(an) * rr;
-                if (k == 0) s2.move(x, y);
-                else s2.line(x, y);
-            }
-            g.stroke(s2, 6, shade);
-        }
-        // 卷进来的石头和木桩
-        for (int i = 0; i < 4; i++) {
-            float q = (t * (0.45f + 0.12f * i) + i * 0.29f) % 1f;
-            float x = front - 250 + q * 190;
-            if (x < left) continue;
-            float y = groundAt(x) - 18 - (float) Math.sin(q * Math.PI) * (40 + i * 16);
-            g.save();
-            g.translate(x, y);
-            g.rotate(q * 620 + i * 80);
-            g.translate(0, 14);
-            if (i % 2 == 0) a.rocks[i % 3].draw(g, col[TINT]);
-            else a.stump.draw(g, col[TINT]);
-            g.restore();
-        }
-        face(g, front - 96, groundAt(front - 96) - 160 + (float) Math.sin(t * 6) * 6, ink);
-        // 溅出的雪团
-        for (int i = 0; i < 14; i++) {
-            float q = (t * (0.9f + 0.6f * Rng.hash(i * 9L)) + Rng.hash(i * 41L)) % 1f;
-            float x = front - 30 + q * (110 + 160 * Rng.hash(i * 43L));
-            float y = groundAt(x) - (float) Math.sin(q * Math.PI) * (20 + 130 * Rng.hash(i * 47L)) - 8;
-            float rr = (4 + 8 * Rng.hash(i * 53L)) * (1 - q * 0.5f);
-            g.circle(x, y, rr + 2.4f, Col.a(ink, 1 - q * q));
-            g.circle(x, y, rr, Col.a(white, 1 - q * q));
-        }
-    }
-
-    /** 气鼓鼓的表情；主角越近嘴张得越大 */
-    private void face(Gfx g, float x, float y, int ink) {
-        float near = 1 - Math.min(1, Math.max(0, (float) (w.p.x - w.ax) - 80) / 620);
-        for (int side = -1; side <= 1; side += 2) {
-            float ex = x + side * 40 + 6;
-            g.circle(ex, y, 23, ink);
-            g.circle(ex, y, 19, fg(0xFFFFFFFF));
-            g.circle(ex + 7, y + 3, 9.5f, ink);
-            g.circle(ex + 10, y - 1, 3.4f, fg(0xFFFFFFFF));
-            g.line(ex - side * 24, y - 16, ex + side * 21, y - 35, 9, ink);
-        }
-        float mw = 34 + 14 * near, mh = 18 + 34 * near;
-        float mx = x + 14, my = y + 34;
-        s2.reset();
-        s2.move(mx - mw, my + 6);
-        s2.quad(mx, my - 10, mx + mw, my + 2);
-        s2.quad(mx + mw * 0.6f, my + mh, mx, my + mh);
-        s2.quad(mx - mw * 0.7f, my + mh, mx - mw, my + 6);
-        s2.close();
-        g.fill(s2, fg(0xFF4A3668));
-        g.stroke(s2, 5, ink);
-        for (int i = -1; i <= 1; i++) {
-            float tx = mx + i * mw * 0.42f;
-            s2.reset();
-            s2.move(tx - 8, my - 1).line(tx + 8, my - 2).line(tx, my + 9 + 4 * near).close();
-            g.fill(s2, fg(0xFFFFFFFF));
-            g.stroke(s2, 2.4f, ink);
-        }
-    }
-
-    private void speedLines(Gfx g) {
-        for (int i = 0; i < 12; i++) {
-            float q = (t * (1.9f + Rng.hash(i * 3L)) + Rng.hash(i * 7L)) % 1f;
-            float x = viewW * (1.2f - q * 1.45f);
-            float y = H * Rng.hash(i * 11L);
-            float len = 90 + 150 * Rng.hash(i * 13L);
-            float al = (float) Math.sin(q * Math.PI);
-            g.line(x, y, x + len, y + len * 0.27f, 5, Col.a(INKC, 0.3f * al));
-            g.line(x, y, x + len, y + len * 0.27f, 2.4f, Col.a(0xFFFFFFFF, 0.9f * al));
         }
     }
 }

@@ -11,12 +11,13 @@ import java.util.Map;
 final class RecordGfx implements Gfx {
     private final DataOutputStream out;
     private final Map<Tex, Integer> ids = new HashMap<>();
+    private final Map<Tex, Integer> versions = new HashMap<>();
     private final FontMetrics[] metrics = new FontMetrics[2];
 
     RecordGfx(DataOutputStream out) throws IOException {
         this.out = out;
         java.awt.Graphics2D g = new BufferedImage(1, 1, BufferedImage.TYPE_INT_ARGB).createGraphics();
-        for (int i = 0; i < 2; i++) metrics[i] = g.getFontMetrics(new Font("Noto Serif CJK SC", i == 0 ? Font.PLAIN : Font.BOLD, 100));
+        for (int i = 0; i < 2; i++) metrics[i] = g.getFontMetrics(new Font("Noto Sans CJK SC", i == 0 ? Font.PLAIN : Font.BOLD, 100));
         for (int i = 0; i < Shaders.COUNT; i++) {
             op(19);
             out.writeByte(i);
@@ -65,8 +66,9 @@ final class RecordGfx implements Gfx {
 
     private int tex(Tex t) {
         Integer id = ids.get(t);
-        if (id != null) return id;
-        id = ids.size();
+        if (id != null && t.version == versions.getOrDefault(t, 0)) return id;
+        versions.put(t, t.version);
+        if (id == null) id = ids.size();
         ids.put(t, id);
         if (t.file != null) {
             op(20);
@@ -183,8 +185,8 @@ final class RecordGfx implements Gfx {
         for (int i = 0; i < n; i++) num(colors[i]);
     }
 
-    public void effect(int shader, Shape clip, float l, float t, float r, float b, float[] u, Tex noise) {
-        int id = tex(noise);
+    public void effect(int shader, Shape clip, float l, float t, float r, float b, float[] u, Tex noise, Tex field) {
+        int id = tex(noise), id2 = field == null ? -1 : tex(field);
         op(14);
         op(shader);
         op(clip != null ? 1 : 0);
@@ -192,13 +194,26 @@ final class RecordGfx implements Gfx {
         floats(l, t, r, b);
         floats(u);
         num(id);
+        num(id2);
     }
 
-    public void grain(Tex paper, float w, float h) {
-        int id = tex(paper);
+    public void fillGrad(Shape s, float y0, float y1, int top, int low) {
         op(15);
-        num(id);
-        floats(w, h);
+        shape(s);
+        floats(y0, y1);
+        num(top);
+        num(low);
+    }
+
+    public void logo(String s, float x, float y, float size, int top, int low, int edge, float width, int align) {
+        op(17);
+        str(s);
+        floats(x, y, size);
+        num(top);
+        num(low);
+        num(edge);
+        floats(width);
+        op(align);
     }
 
     public void text(String s, float x, float y, float size, int color, int align, boolean bold) {

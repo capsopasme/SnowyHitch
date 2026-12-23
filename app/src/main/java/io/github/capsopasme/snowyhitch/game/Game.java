@@ -1,12 +1,13 @@
 package io.github.capsopasme.snowyhitch.game;
 
-/** 界面状态机、输入、HUD 与菜单，以及顿帧、慢动作这些打击感。声音和震动通过 Platform 交给宿主。 */
+/** 界面状态机、手势输入、HUD 与菜单，以及顿帧、慢动作这些打击感。声音和震动通过 Platform 交给宿主。 */
 public final class Game implements World.Listener {
-    public static final int TITLE = 0, PLAY = 1, PAUSE = 2, OVER = 3;
+    public static final int TITLE = 0, PLAY = 1, PAUSE = 2, OVER = 3, TASKS = 4;
 
-    public static final int S_JUMP = 0, S_LAND = 1, S_PERFECT = 2, S_FLIP = 3, S_BELL = 4, S_CRASH = 5,
-            S_SMASH = 6, S_MOUNT = 7, S_DISMOUNT = 8, S_BOOST = 9, S_STOMP = 10, S_OVER = 11, S_SHIELD = 12,
-            S_POWER = 13, S_MISSION = 14, S_GRIND = 15, S_AIRJUMP = 16, S_CLICK = 17;
+    public static final int S_JUMP = 0, S_AIRJUMP = 1, S_LAND = 2, S_SLIDE = 3, S_SLASH = 4, S_KILL = 5, S_CLANG = 6,
+            S_STOMP = 7, S_HURT = 8, S_REFLECT = 9, S_MOUNT = 10, S_DISMOUNT = 11, S_BOOST = 12, S_QUAKE = 13, S_OVER = 14,
+            S_SHIELD = 15, S_POWER = 16, S_MISSION = 17, S_GRIND = 18, S_SMASH = 19, S_WARN = 20, S_STEP = 21, S_CLICK = 22,
+            S_DODGE = 23, SOUNDS = 24;
 
     public interface Platform {
         void sfx(int id, float volume, float rate);
@@ -14,20 +15,22 @@ public final class Game implements World.Listener {
         /** 0 轻点，1 中等，2 重击 */
         void haptic(int strength);
 
-        /** 滑雪声与雪崩轰鸣的音量（0~1），每帧调用 */
-        void loops(float ski, float rumble);
+        /** 滑铲、滑索时的沙沙声音量（0~1），每帧调用 */
+        void loop(float ski);
 
         /** 背景音乐：0 停，1 轻声，2 正常 */
         void music(int level);
     }
 
-    private static final int B_NONE = 0, B_PAUSE = 1, B_RESUME = 2, B_RESTART = 3, B_HOME = 4, B_MUSIC = 5,
-            B_SFX = 6, B_VIB = 7, B_SOUL = 8, B_FPS = 9;
+    private static final int B_NONE = 0, B_PAUSE = 1, B_RESUME = 2, B_RESTART = 3, B_HOME = 4, B_MUSIC = 5, B_SFX = 6,
+            B_VIB = 7, B_FPS = 8, B_START = 9, B_TASKS = 10, B_BACK = 11, B_SOUL = 20;
 
-    // 魂火的颜色（披风光晕、拖尾和摔倒时迸出的星）：幽紫、月蓝、翠火、赤焰、金焰、绯樱、霜白、墨
-    private static final int[] SOUL = {0xFF8E4BFF, 0xFF4B8CFF, 0xFF2FD6B0, 0xFFFF4A4A, 0xFFFFB52E, 0xFFFF6FB0,
-            0xFFCFE8FF, 0xFF4A4458};
+    // 魂火的颜色（死气、爪风、眼睛）：幽紫、月蓝、翠火、赤焰、金焰、绯樱、霜白、墨
+    private static final int[] SOUL = {0xFF8E4BFF, 0xFF3F7BFF, 0xFF16B892, 0xFFF0403C, 0xFFF29A1F, 0xFFF0579E,
+            0xFF7FA8D8, 0xFF4A4458};
     private static final int[] SOUL_LEVEL = {0, 1, 2, 3, 4, 5, 7, 9};
+
+    private static final int INK = Foes.INK, SOFT = 0xFF6B6B60, RED = 0xFFE8473C, GREEN = 0xFF3C8A1A;
 
     public final World world;
     private final Store store;
@@ -36,12 +39,13 @@ public final class Game implements World.Listener {
     private final Scene scene;
 
     public int screen = TITLE;
+    private int cameFrom = TITLE;
     public float width = 1600;
     private float insetL, insetR;
     private float uiT, screenT;
     private long seed;
     private boolean newBest;
-    private int best, bestScore, totalBells;
+    private int best, runs;
     public boolean musicOn, sfxOn, vibOn, showFps;
     private int soul;
 
@@ -49,11 +53,15 @@ public final class Game implements World.Listener {
     public float fps, worstMs;
 
     private float hitStop, slowTime, slowLength, slowScale = 1;
+    private float comboPop = 9, hurtFlash, heartPop = 9, missionT = 9;
+    private int shownCombo, lostHeart, missionSlot;
+    private int lastStep;
 
-    private final float[][] btn = new float[12][5]; // l,t,r,b,id
+    private final float[][] btn = new float[24][5]; // l,t,r,b,id
     private int btnCount;
-    private final Shape s = new Shape(64);
-    private final float[] u = new float[Shaders.U];
+    private int pressed = B_NONE;
+    private final float[] spring = new float[32], springV = new float[32];
+    private final Shape s = new Shape(64), s2 = new Shape(64);
 
     public Game(Store store, Platform host, long seed, Assets assets) {
         this.store = store;
@@ -62,15 +70,15 @@ public final class Game implements World.Listener {
         this.assets = assets;
         world = new World(store, this);
         scene = new Scene(world, assets);
-        best = store.get("best", 0);
-        bestScore = store.get("best_score", 0);
-        totalBells = store.get("bells", 0);
+        best = store.get("best2", 0);
+        runs = store.get("runs2", 0);
         musicOn = store.get("music", 1) == 1;
         sfxOn = store.get("sfx", 1) == 1;
         vibOn = store.get("vib", 1) == 1;
         showFps = store.get("fps", 0) == 1;
         soul = store.get("soul", 0) % SOUL.length;
-        scene.rig.soulColor = SOUL[soul];
+        scene.soul = SOUL[soul];
+        java.util.Arrays.fill(spring, 1);
         toTitle();
     }
 
@@ -82,14 +90,20 @@ public final class Game implements World.Listener {
         if (changed && screen == TITLE) scene.reset(w);
     }
 
-    private void toTitle() {
-        screen = TITLE;
+    private void go(int s) {
+        screen = s;
         screenT = 0;
+        pressed = B_NONE;
+        finger = -1;
+    }
+
+    private void toTitle() {
+        go(TITLE);
         seed = seed * 6364136223846793005L + 1442695040888963407L;
         world.reset(seed);
         clearTimeFx();
         scene.reset(width);
-        host.loops(0, 0);
+        host.loop(0);
         host.music(1);
     }
 
@@ -100,40 +114,39 @@ public final class Game implements World.Listener {
             scene.reset(width);
         }
         clearTimeFx();
-        screen = PLAY;
-        screenT = 0;
+        go(PLAY);
         newBest = false;
         world.start();
-        store.put("runs", store.get("runs", 0) + 1);
+        store.put("runs2", ++runs);
         host.music(2);
-        host.sfx(S_BOOST, 0.5f, 1.2f);
+        host.sfx(S_BOOST, 0.45f, 1.25f);
     }
 
     public void pause() {
         if (screen == PLAY && !world.over) {
-            screen = PAUSE;
-            screenT = 0;
-            world.release();
-            host.loops(0, 0);
+            go(PAUSE);
+            host.loop(0);
             host.music(1);
         }
     }
 
     private void resume() {
-        screen = PLAY;
-        screenT = 0;
+        go(PLAY);
         host.music(2);
     }
 
     /** @return true 表示游戏自己处理了返回键 */
     public boolean back() {
         if (screen == PLAY) {
-            if (world.over) return true;
-            pause();
+            if (!world.over) pause();
             return true;
         }
         if (screen == PAUSE) {
             resume();
+            return true;
+        }
+        if (screen == TASKS) {
+            go(cameFrom);
             return true;
         }
         if (screen == OVER) {
@@ -143,43 +156,120 @@ public final class Game implements World.Listener {
         return false;
     }
 
-    /** 画面是否可以定格（暂停页，或结算页停留久了），宿主停止刷新省电 */
+    /** 画面是否可以定格（菜单停留久了），宿主停止刷新省电 */
     public boolean still() {
-        return screen == PAUSE && screenT > 0.5f || screen == OVER && screenT > 3f;
+        return pressed == B_NONE && (screen == PAUSE && screenT > 0.8f || screen == OVER && screenT > 3f || screen == TASKS && screenT > 1f);
     }
 
-    // ---------------------------------------------------------------- 输入
+    // ---------------------------------------------------------------- 手势
 
-    public void down(float x, float y) {
+    private static final float SWIPE = 26, TURN = 34;
+    private int finger = -1;
+    private float ax, ay;       // 手势起点（方向反转后重新取）
+    private float edge;         // 本次滑动走到的最远处
+    private int fired;          // 0 还没触发，-1 刚触发上滑，1 下滑，2 横划
+    private float lastY;
+
+    public void down(int id, float x, float y) {
         int hit = B_NONE;
         for (int i = 0; i < btnCount; i++) {
             float[] b = btn[i];
             if (x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3]) hit = (int) b[4];
         }
         if (hit != B_NONE) {
-            press(hit);
+            pressed = hit;
+            host.haptic(0);
             return;
         }
-        if (screen == TITLE) {
-            if (screenT > 0.25f) startRun();
-        } else if (screen == PLAY) {
-            world.press();
+        if (screen == PLAY) {
+            finger = id;
+            ax = x;
+            ay = lastY = y;
+            fired = 0;
         }
     }
 
-    public void up() {
-        world.release();
+    public void move(int id, float x, float y) {
+        if (screen != PLAY || id != finger) return;
+        if (world.p.mount == Player.KITE) { // 骑风筝：手指上下拖就是高低
+            world.steer((y - lastY) * 1.25f);
+            if (Math.abs(y - ay) > SWIPE) fired = 2;
+            lastY = y;
+            return;
+        }
+        lastY = y;
+        if (fired == 0) {
+            float dx = x - ax, dy = y - ay;
+            if (Math.abs(dy) > SWIPE && Math.abs(dy) > Math.abs(dx) * 0.8f) swipe(dy < 0 ? -1 : 1, x, y);
+            else if (Math.abs(dx) > SWIPE * 1.6f) {
+                fired = 2;
+                world.attack();
+            }
+            return;
+        }
+        if (fired == 2) return;
+        // 同一根手指不抬起也能接反方向：先上后下 = 跳起来马上下劈
+        if (fired < 0) {
+            edge = Math.min(edge, y);
+            if (y - edge > TURN) swipe(1, x, y);
+        } else {
+            edge = Math.max(edge, y);
+            if (edge - y > TURN) swipe(-1, x, y);
+        }
+    }
+
+    private void swipe(int dir, float x, float y) {
+        fired = dir;
+        edge = y;
+        if (dir < 0) world.jump();
+        else world.down();
+    }
+
+    public void up(int id, float x, float y) {
+        if (pressed != B_NONE) {
+            int hit = pressed;
+            pressed = B_NONE;
+            for (int i = 0; i < btnCount; i++) {
+                float[] b = btn[i];
+                if ((int) b[4] == hit && x >= b[0] - 30 && x <= b[2] + 30 && y >= b[1] - 30 && y <= b[3] + 30) {
+                    press(hit);
+                    return;
+                }
+            }
+            return;
+        }
+        if (screen == PLAY && id == finger) {
+            if (fired == 0) world.attack();
+            finger = -1;
+        }
+    }
+
+    public void cancel() {
+        pressed = B_NONE;
+        finger = -1;
     }
 
     private void press(int id) {
         host.sfx(S_CLICK, 0.7f, 1);
-        host.haptic(0);
+        if (id >= B_SOUL) {
+            int n = id - B_SOUL;
+            if (SOUL_LEVEL[n] <= world.missions.level()) {
+                soul = n;
+                scene.soul = SOUL[n];
+                store.put("soul", n);
+            }
+            wake();
+            return;
+        }
         switch (id) {
             case B_PAUSE:
                 pause();
                 break;
             case B_RESUME:
                 resume();
+                break;
+            case B_START:
+                startRun();
                 break;
             case B_RESTART:
                 if (screen == PAUSE) finishRun();
@@ -189,42 +279,42 @@ public final class Game implements World.Listener {
                 if (screen == PAUSE) finishRun();
                 toTitle();
                 break;
+            case B_TASKS:
+                cameFrom = screen;
+                go(TASKS);
+                break;
+            case B_BACK:
+                go(cameFrom);
+                break;
             case B_MUSIC:
                 musicOn = !musicOn;
                 store.put("music", musicOn ? 1 : 0);
-                host.music(screen == PLAY ? 2 : 1);
-                screenT = Math.min(screenT, 0.3f);
+                host.music(1);
+                wake();
                 break;
             case B_SFX:
                 sfxOn = !sfxOn;
                 store.put("sfx", sfxOn ? 1 : 0);
-                screenT = Math.min(screenT, 0.3f);
+                wake();
                 break;
             case B_VIB:
                 vibOn = !vibOn;
                 store.put("vib", vibOn ? 1 : 0);
                 if (vibOn) host.haptic(1);
-                screenT = Math.min(screenT, 0.3f);
+                wake();
                 break;
             case B_FPS:
                 showFps = !showFps;
                 store.put("fps", showFps ? 1 : 0);
-                screenT = Math.min(screenT, 0.3f);
+                wake();
                 break;
-            case B_SOUL: {
-                int lv = world.missions.level();
-                int n = soul;
-                do {
-                    n = (n + 1) % SOUL.length;
-                } while (SOUL_LEVEL[n] > lv);
-                soul = n;
-                scene.rig.soulColor = SOUL[n];
-                store.put("soul", n);
-                break;
-            }
             default:
                 break;
         }
+    }
+
+    private void wake() {
+        screenT = Math.min(screenT, 0.5f);
     }
 
     // ---------------------------------------------------------------- 更新
@@ -232,6 +322,9 @@ public final class Game implements World.Listener {
     private void clearTimeFx() {
         hitStop = slowTime = slowLength = 0;
         slowScale = 1;
+        comboPop = heartPop = missionT = 9;
+        hurtFlash = 0;
+        shownCombo = 0;
     }
 
     private void slow(float seconds, float scale) {
@@ -248,15 +341,25 @@ public final class Game implements World.Listener {
         if (slowTime <= 0) return 1;
         slowTime -= real;
         float left = Math.max(0, slowTime / slowLength);
-        // 后半段平滑地回到正常速度
-        return slowScale + (1 - slowScale) * (1 - Noise.smooth(0, 0.6f, left));
+        return slowScale + (1 - slowScale) * (1 - Noise.smooth(0, 0.6f, left)); // 后半段平滑地回到正常速度
     }
 
     public void update(float dt) {
         if (dt > 0.05f) dt = 0.05f;
         uiT += dt;
         screenT += dt;
-        if (screen == PAUSE || screen == OVER && screenT > 0.2f) return;
+        comboPop += dt;
+        heartPop += dt;
+        missionT += dt;
+        hurtFlash = Math.max(0, hurtFlash - dt * 2.6f);
+        for (int i = 0; i < spring.length; i++) {
+            float to = pressed == i ? 0.9f : 1;
+            for (int k = 0; k < 3; k++) {
+                springV[i] += (-(spring[i] - to) * 900 - springV[i] * 26) * dt / 3;
+                spring[i] += springV[i] * dt / 3;
+            }
+        }
+        if (screen == PAUSE || screen == TASKS || screen == OVER && screenT > 0.2f) return;
         float scaled = dt * timeScale(dt);
         // 按帧长均分成不超过 9.5ms 的小步：120Hz 正好一帧一步，60Hz 一帧两步
         if (scaled > 0) {
@@ -266,152 +369,189 @@ public final class Game implements World.Listener {
         scene.update(scaled, dt, width, screen == TITLE);
         if (screen == PLAY) {
             Player p = world.p;
-            float ski = !world.over && p.grounded && p.mount != Player.KITE ? (float) Math.min(1, p.speed / 1400) : 0;
-            double gap = p.x - world.ax;
-            float rumble = world.over ? Math.max(0, 1 - world.overT * 0.6f)
-                    : (float) Math.max(0.06, Math.min(1, (1200 - gap) / 900));
-            host.loops(ski, rumble);
-            if (world.over && world.overT > 1.55f) {
+            boolean hiss = !world.over && (p.grounded && (p.slideT > 0 || p.mount == Player.WOK) || p.line != null);
+            host.loop(hiss ? 1 : 0);
+            if (!world.over && p.grounded && p.mount == Player.NONE && p.slideT <= 0) {
+                int step = (int) Math.floor(scene.rig.runPhase() * 2 + 0.1f);
+                if (step != lastStep) host.sfx(S_STEP, 0.16f, 0.92f + 0.16f * Noise.hash(step, 1, 3));
+                lastStep = step;
+            }
+            if (world.combo == 0 && shownCombo > 0 && comboPop > 0.4f) shownCombo = 0;
+            if (world.over && world.overT > 1.35f) {
                 finishRun();
-                screen = OVER;
-                screenT = 0;
-                host.loops(0, 0);
+                go(OVER);
+                host.loop(0);
                 host.music(1);
             }
         }
     }
 
     private void finishRun() {
-        int m = world.meters(), sc = world.score();
+        int m = world.meters();
         newBest = m > best && best > 0;
         if (m > best) {
             best = m;
-            store.put("best", m);
+            store.put("best2", m);
         }
-        if (sc > bestScore) {
-            bestScore = sc;
-            store.put("best_score", sc);
-        }
-        totalBells += world.bells;
-        store.put("bells", totalBells);
         overMeters = m;
-        overScore = sc;
+        overKills = world.kills;
+        overCombo = world.bestCombo;
+        overScore = world.score();
         for (int i = 0; i < 3; i++) {
-            overText[i] = world.missions.text(i);
+            overType[i] = world.missions.type(i);
             overDone[i] = world.missions.done[i];
-            overProg[i] = world.missions.progress[i] / (float) world.missions.target(i);
+            overProg[i] = world.missions.progress[i];
+            overGoal[i] = world.missions.target(i);
         }
-        overMult = world.missions.multiplier();
         world.missions.endRun();
     }
 
-    private int overMeters, overScore, overMult;
-    private final String[] overText = new String[3];
+    private int overMeters, overScore, overKills, overCombo;
+    private final int[] overType = new int[3], overProg = new int[3], overGoal = new int[3];
     private final boolean[] overDone = new boolean[3];
-    private final float[] overProg = new float[3];
+
+    private void hit(float stop, float shake) {
+        hitStop = Math.max(hitStop, stop);
+        scene.cam.punch(shake);
+    }
 
     @Override
     public void event(int e, int arg) {
         Player p = world.p;
         switch (e) {
             case World.E_JUMP:
-                scene.rig.jump(false);
+                scene.rig.kick(-70);
                 host.sfx(S_JUMP, 0.55f, 1);
                 break;
             case World.E_AIRJUMP:
-                scene.rig.jump(true);
-                host.sfx(S_AIRJUMP, 0.6f, arg == 0 ? 1.25f : 1.05f);
+                scene.burst(260, 0.35f);
+                host.sfx(S_AIRJUMP, 0.6f, 1.05f);
                 host.haptic(0);
                 break;
             case World.E_LAND:
                 scene.rig.land(arg);
-                if (arg > 250) scene.cam.impact(Math.min(300, (arg - 250) * 0.3f));
-                if (arg > 850) scene.splash(p.x, p.y - 8, Math.min(1.1f, arg / 1500f), 0xFFFFFFFF);
-                host.sfx(S_LAND, Math.min(1, 0.25f + arg / 1400f), 1);
+                if (arg > 300) scene.cam.impact(Math.min(260, (arg - 300) * 0.24f));
+                host.sfx(S_LAND, Math.min(0.9f, 0.2f + arg / 1600f), 1);
                 break;
-            case World.E_PERFECT:
-                host.sfx(S_PERFECT, 0.6f, 1);
-                host.haptic(0);
+            case World.E_DIVE:
+                scene.burst(420, 0.5f);
+                host.sfx(S_SLASH, 0.5f, 0.75f);
                 break;
-            case World.E_FLIP:
-                if (arg >= 2) {
-                    slow(0.34f, 0.55f);
-                    scene.cam.punch(1.1f);
-                }
-                scene.splash(p.x, p.y - 46, 0.6f + 0.16f * Math.min(3, arg), 0xFFFFE665);
-                host.sfx(S_FLIP, 0.8f, 1 + 0.12f * Math.min(4, arg - 1));
+            case World.E_SLIDE:
+                scene.rig.kick(60);
+                host.sfx(S_SLIDE, 0.6f, 1);
+                break;
+            case World.E_SWING:
+                scene.swing(arg);
+                host.sfx(S_SLASH, 0.6f, arg == 0 ? 1 : arg == 1 ? 1.12f : 0.9f);
+                break;
+            case World.E_KILL:
+                shownCombo = world.combo;
+                comboPop = 0;
+                hit(world.boost > 0 ? 0.018f : 0.042f, 0.7f);
+                scene.splash(world.hitX, world.hitY, 0.85f, arg == Entity.PLANE || arg == Entity.SNOWMAN ? 0xFFDFF2FF : 0xFFFFE27A);
+                host.sfx(S_KILL, 0.85f, Math.min(1.7f, 0.95f + 0.045f * world.combo));
                 host.haptic(1);
                 break;
-            case World.E_BELL:
-                // 连续吃铃铛时音调沿五声音阶上行
-                int[] penta = {0, 2, 4, 7, 9, 12, 14, 16};
-                host.sfx(S_BELL, 0.5f, (float) Math.pow(2, penta[Math.min(arg - 1, penta.length - 1)] / 12.0));
+            case World.E_STOMP:
+                scene.rig.land(700);
+                host.sfx(S_STOMP, 0.7f, 1);
                 break;
-            case World.E_CRASH:
-                scene.rig.crash(world);
-                hitStop = 0.075f;
-                slow(0.55f, 0.45f);
-                scene.cam.punch(1.6f);
-                scene.cam.impact(190);
-                scene.splash(p.x + 26, p.y - 30, 0.85f, 0xFFFF8A6A);
-                host.sfx(S_CRASH, 1, 1);
-                host.haptic(2);
+            case World.E_CLANG:
+                hit(0.05f, 0.5f);
+                host.sfx(S_CLANG, 0.7f, arg == 0 ? 0.85f : 1.1f);
+                host.haptic(1);
+                break;
+            case World.E_REFLECT:
+                hit(0.05f, 0.8f);
+                scene.splash(world.hitX, world.hitY, 0.7f, 0xFFFFFFFF);
+                host.sfx(S_REFLECT, 0.8f, 1);
+                host.haptic(1);
                 break;
             case World.E_SMASH:
-                if (arg == Entity.CABIN) {
-                    hitStop = 0.05f;
-                    scene.cam.punch(0.9f);
-                }
-                scene.splash(p.x + 34, p.y - 30, arg == Entity.CABIN ? 1.5f : 0.7f,
-                        arg == Entity.SNOWMAN ? 0xFFFFFFFF : arg == Entity.ROCK ? 0xFFDCE6F8 : 0xFFFFD08A);
-                host.sfx(S_SMASH, 0.8f, arg == Entity.SNOWMAN ? 1.4f : arg == Entity.CABIN ? 0.75f : 1);
-                host.haptic(arg == Entity.CABIN ? 2 : 1);
+                hit(arg == Entity.CABIN ? 0.05f : 0.02f, arg == Entity.CABIN ? 1 : 0.5f);
+                scene.splash(world.hitX, world.hitY, arg == Entity.CABIN ? 1.5f : 0.75f, 0xFFFFD08A);
+                host.sfx(S_SMASH, 0.8f, arg == Entity.CABIN ? 0.75f : 1.1f);
+                host.haptic(1);
+                break;
+            case World.E_DODGE:
+                host.sfx(S_DODGE, 0.35f, 1);
+                break;
+            case World.E_WARN:
+                host.sfx(S_WARN, 0.55f, 1);
+                break;
+            case World.E_HURT:
+                heartPop = 0;
+                lostHeart = arg;
+                hurtFlash = 1;
+                hitStop = 0.09f;
+                slow(0.45f, 0.45f);
+                scene.cam.punch(1.6f);
+                scene.burst(700, 0.9f);
+                scene.splash(p.x + 20, p.y - 60, 1.0f, 0xFFFF8A6A);
+                host.sfx(S_HURT, 1, 1);
+                host.haptic(2);
+                break;
+            case World.E_FALL:
+                heartPop = 0;
+                lostHeart = arg;
+                hurtFlash = 0.7f;
+                scene.warp(world.hitX, world.hitY, p.x, p.y);
+                host.sfx(S_HURT, 0.7f, 0.8f);
+                host.haptic(2);
                 break;
             case World.E_MOUNT:
-                scene.rig.mount();
+                scene.rig.kick(120);
                 scene.cam.punch(1.0f);
-                scene.splash(p.x, p.y - 44, 1.1f, 0xFFFFE665);
+                scene.splash(p.x, p.y - 60, 1.1f, 0xFFFFE665);
                 host.sfx(S_MOUNT, 0.9f, 1);
                 host.haptic(1);
                 break;
             case World.E_DISMOUNT:
-                scene.rig.dismount();
+                scene.burst(420, 0.5f);
                 host.sfx(S_DISMOUNT, 0.8f, 1);
                 host.haptic(1);
                 break;
             case World.E_BOOST:
+                slow(0.4f, 0.4f);
                 scene.cam.punch(-1.4f);
-                scene.splash(p.x, p.y - 44, 1.4f, 0xFFFFC93D);
+                scene.burst(1300, 1.8f);
+                scene.splash(p.x, p.y - 56, 1.6f, scene.soul);
                 host.sfx(S_BOOST, 1, 1);
                 host.haptic(2);
                 break;
-            case World.E_STOMP:
-                hitStop = 0.065f;
+            case World.E_QUAKE:
+                hit(0.06f, 0.9f);
                 scene.cam.impact(420);
-                scene.cam.punch(0.9f);
                 scene.splash(p.x, p.y - 8, 1.7f, 0xFFFFFFFF);
-                host.sfx(S_STOMP, 1, 1);
+                host.sfx(S_QUAKE, 1, 1);
                 host.haptic(2);
                 break;
             case World.E_OVER:
-                hitStop = 0.09f;
-                slow(0.8f, 0.35f);
+                heartPop = 0;
+                lostHeart = 0;
+                hurtFlash = 1;
+                hitStop = 0.12f;
+                slow(0.9f, 0.32f);
                 scene.cam.punch(1.8f);
+                scene.burst(1100, 2.2f);
                 host.sfx(S_OVER, 1, 1);
                 host.haptic(2);
                 host.music(0);
                 break;
             case World.E_SHIELD:
-                scene.splash(p.x, p.y - 44, 1.2f, 0xFF8FE3FF);
+                scene.splash(p.x, p.y - 56, 1.2f, 0xFF8FE3FF);
                 host.sfx(S_SHIELD, 0.9f, 1);
                 host.haptic(2);
                 break;
             case World.E_POWER:
-                scene.splash(p.x, p.y - 44, 0.75f, 0xFFFFF09A);
+                scene.splash(p.x, p.y - 56, 0.8f, arg == Entity.HEART ? 0xFFFF9DB0 : 0xFFFFF09A);
                 host.sfx(S_POWER, 0.9f, 1);
                 host.haptic(0);
                 break;
             case World.E_MISSION:
+                missionSlot = arg;
+                missionT = 0;
                 host.sfx(S_MISSION, 0.9f, 1);
                 break;
             case World.E_GRIND:
@@ -425,37 +565,26 @@ public final class Game implements World.Listener {
 
     // ---------------------------------------------------------------- 绘制
 
-    private int fg, soft, verm, green, paper;
-
-    private void theme() {
-        boolean dark = scene.night > 0.5f;
-        fg = dark ? 0xFFEDE7D8 : 0xFF23242B;
-        soft = dark ? 0xFFB6BDD0 : 0xFF66646A;
-        verm = dark ? 0xFFE8634F : 0xFFB93524;
-        green = dark ? 0xFF7FD0A8 : 0xFF2C6E52;
-        paper = scene.paper();
-    }
-
     public void render(Gfx g) {
-        theme();
         btnCount = 0;
         if (screen == OVER) {
             overMenu(g);
+        } else if (screen == TASKS) {
+            tasks(g);
         } else {
             scene.draw(g);
             if (screen == TITLE) title(g);
-            else if (screen == PLAY) hud(g);
             else {
-                pauseMenu(g);
+                hud(g);
+                if (screen == PAUSE) pauseMenu(g);
             }
         }
         if (showFps) {
-            String f = Math.round(fps) + " 帧/秒 · 最慢 " + Math.round(worstMs) + " 毫秒";
-            text(g, f, width / 2, 712, 18, soft, Gfx.CENTER, false);
+            g.text(Math.round(fps) + " fps   " + Math.round(worstMs) + " ms", width / 2, 708, 20, SOFT, Gfx.CENTER, true);
         }
     }
 
-    private void button(float l, float t, float r, float b, int id) {
+    private void hot(float l, float t, float r, float b, int id) {
         if (btnCount >= btn.length) return;
         float[] a = btn[btnCount++];
         a[0] = l;
@@ -465,348 +594,368 @@ public final class Game implements World.Listener {
         a[4] = id;
     }
 
-    /** 带一圈纸色衬底的文字，压在画面上也看得清 */
-    private void text(Gfx g, String str, float x, float y, float size, int color, int align, boolean bold) {
-        int halo = Col.a(paper, 0.5f * (color >>> 24) / 255f);
-        float o = Math.max(1.1f, size * 0.055f);
-        g.text(str, x - o, y, size, halo, align, bold);
-        g.text(str, x + o, y, size, halo, align, bold);
-        g.text(str, x, y - o, size, halo, align, bold);
-        g.text(str, x, y + o, size, halo, align, bold);
-        g.text(str, x, y, size, color, align, bold);
+    private static float back(float p) {
+        float q = Math.max(0, Math.min(1, p)) - 1;
+        return 1 + 2.3f * q * q * q + 1.3f * q * q;
     }
 
-    private Shape box(float l, float t, float r, float b, float rad) {
-        s.reset();
-        s.move(l + rad, t).line(r - rad, t).quad(r, t, r, t + rad).line(r, b - rad).quad(r, b, r - rad, b)
-                .line(l + rad, b).quad(l, b, l, b - rad).line(l, t + rad).quad(l, t, l + rad, t).close();
-        return s;
+    /** 弹出动画：第 index 个控件 */
+    private float pop(int index) {
+        return back((screenT - index * 0.045f) / 0.34f);
     }
 
-    /** 一方朱文小印 */
-    private void seal(Gfx g, float cx, float cy, String chars, float size, float alpha) {
-        int n = chars.length();
-        float w = size * 1.5f, h = size * (n * 1.12f + 0.4f);
-        g.fill(box(cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2, 5), Col.a(0xFFB93524, alpha));
-        g.stroke(box(cx - w / 2 + 4, cy - h / 2 + 4, cx + w / 2 - 4, cy + h / 2 - 4, 3), 1.4f, Col.a(0xFFF8EFE0, alpha));
-        for (int i = 0; i < n; i++) {
-            g.text(chars.substring(i, i + 1), cx, cy - h / 2 + size * (1.16f + i * 1.12f), size, Col.a(0xFFF8EFE0, alpha),
-                    Gfx.CENTER, true);
+    /** 绿色圆角按钮，和涂鸦蹦蹦一个样子 */
+    private void button(Gfx g, String label, int icon, float cx, float cy, float w, float h, int id, int index) {
+        float k = pop(index) * spring[id];
+        if (screenT < index * 0.045f) return;
+        g.save();
+        g.translate(cx, cy);
+        g.scale(k, k);
+        boolean on = pressed == id;
+        Foes.box(s, -w / 2, -h / 2, w / 2, h / 2, 18);
+        g.fillGrad(s, -h / 2, h / 2, on ? 0xFF8FCB4A : 0xFFB4EA66, on ? 0xFF4F9A26 : 0xFF5FB331);
+        g.stroke(s, 5, 0xFF2F6B17);
+        g.line(-w / 2 + 22, -h / 2 + 11, w / 2 - 22, -h / 2 + 11, 4, 0x73FFFFFF);
+        if (label != null) {
+            float size = h * 0.44f, tw = g.textWidth(label, size, true);
+            float x = icon >= 0 ? size * 0.62f : 0;
+            if (icon >= 0) Icons.draw(g, icon, -tw / 2 - size * 0.2f, 1, size * 0.46f, INK);
+            g.text(label, x, size * 0.36f, size, INK, Gfx.CENTER, true);
+        } else {
+            Icons.draw(g, icon, 0, 1, h * 0.27f, INK);
         }
+        g.restore();
+        hot(cx - w / 2 - 8, cy - h / 2 - 8, cx + w / 2 + 8, cy + h / 2 + 8, id);
     }
 
-    private void primary(Gfx g, String label, float cx, float cy, float w, int id) {
-        float h = 68;
-        g.fill(box(cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2, 6), 0xFFB93524);
-        g.text(label, cx, cy + 11, 31, 0xFFF8EFE0, Gfx.CENTER, true);
-        button(cx - w / 2 - 12, cy - h / 2 - 10, cx + w / 2 + 12, cy + h / 2 + 10, id);
+    /** 开关图标：关掉时变灰并划一道 */
+    private void toggle(Gfx g, int icon, float cx, float cy, boolean on, int id, int index) {
+        float k = pop(index) * spring[id], r = 38;
+        if (screenT < index * 0.045f) return;
+        g.save();
+        g.translate(cx, cy);
+        g.scale(k, k);
+        g.circle(0, 0, r, on ? 0xFF2F6B17 : 0xFF9A9A8C);
+        g.circle(0, 0, r - 4.5f, on ? 0xFFC9F08A : 0xFFE9E6D3);
+        int c = on ? INK : 0xFF9A9A8C;
+        if (icon < 0) g.text("帧", 0, 11, 30, c, Gfx.CENTER, true);
+        else Icons.draw(g, icon, 0, 0, r * 0.52f, c);
+        if (!on) g.line(-r * 0.6f, r * 0.6f, r * 0.6f, -r * 0.6f, 5, RED);
+        g.restore();
+        hot(cx - r - 6, cy - r - 6, cx + r + 6, cy + r + 6, id);
     }
 
-    private void secondary(Gfx g, String label, float cx, float cy, float w, int id, int color) {
-        float h = 68;
-        g.stroke(box(cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2, 6), 1.6f, Col.a(color, 0.65f));
-        g.text(label, cx, cy + 10, 29, color, Gfx.CENTER, false);
-        button(cx - w / 2 - 12, cy - h / 2 - 10, cx + w / 2 + 12, cy + h / 2 + 10, id);
+    private void card(Gfx g, float l, float t, float r, float b) {
+        Foes.box(s, l, t, r, b, 20);
+        g.fill(s, 0xFFFFFDF2);
+        g.stroke(s, 4.5f, INK);
     }
 
-    private void toggle(Gfx g, float x, float y, String label, boolean on, int id) {
-        int c = on ? fg : Col.a(soft, 0.65f);
-        text(g, label, x, y, 26, c, Gfx.CENTER, false);
-        if (on) g.line(x - 14, y + 14, x + 14, y + 14, 3, verm);
-        else g.line(x - 30, y - 9, x + 30, y - 9, 1.6f, c);
-        button(x - 44, y - 48, x + 44, y + 34, id);
+    /** 任务图标：大多是线条图标，坐骑类直接用坐骑的样子 */
+    private void missionIcon(Gfx g, int type, float x, float y, float r, int c) {
+        Assets a = assets;
+        int[] map = {Icons.FLAG, Icons.CLAW, Icons.COMBO, Icons.SLIDE, Icons.STOMP, Icons.BALL, Icons.ROPE, -1, Icons.GAP, Icons.ROOF,
+                -2, -3, -4, -5, Icons.STAR, Icons.CLAW};
+        int k = map[type];
+        g.save();
+        g.translate(x, y);
+        float z = r / 30f;
+        if (k == -1) Scene.bolt(g, s2, 0, 0, r, 0xFFFFC93D, INK, 3);
+        else if (k == -2) a.yakHead.at(g, -20 * z, 6 * z, 0, z, z, 0xFFFFFFFF);
+        else if (k == -3) a.hareHead.at(g, -12 * z, 6 * z, 0, z, z, 0xFFFFFFFF);
+        else if (k == -4) {
+            a.wokBack.at(g, 0, 16 * z, 0, z * 0.52f, z * 0.52f, 0xFFFFFFFF);
+            a.wokFront.at(g, 0, 16 * z, 0, z * 0.52f, z * 0.52f, 0xFFFFFFFF);
+        } else if (k == -5) a.kite.at(g, 0, 0, 0, z * 0.36f, z * 0.36f, 0xFFFFFFFF);
+        else Icons.draw(g, k, 0, 0, r * 0.8f, c);
+        g.restore();
     }
 
-    private void toggles(Gfx g, float x, float y, boolean withFps) {
-        toggle(g, x, y, "音乐", musicOn, B_MUSIC);
-        toggle(g, x + 90, y, "音效", sfxOn, B_SFX);
-        toggle(g, x + 180, y, "震动", vibOn, B_VIB);
-        if (withFps) toggle(g, x + 270, y, "帧率", showFps, B_FPS);
-    }
-
-    private void meterLine(Gfx g, float l, float y, float w, float f, int color, float thick) {
-        g.line(l, y, l + w, y, thick * 0.45f, Col.a(fg, 0.22f));
-        if (f > 0.004f) {
-            float x = l + w * Math.min(1, f);
-            g.line(l, y, x, y, thick, color);
-            g.circle(x, y, thick * 0.95f, color);
+    private void bar(Gfx g, float l, float t, float w, float h, float f, int color, int edge) {
+        Foes.box(s, l, t, l + w, t + h, h / 2);
+        g.fill(s, 0xFFFFFDF2);
+        if (f > 0.02f) {
+            Foes.box(s2, l, t, l + Math.max(h, w * Math.min(1, f)), t + h, h / 2);
+            g.fill(s2, color);
+            float x1 = l + Math.max(h, w * Math.min(1, f)) - h * 0.5f;
+            if (x1 > l + h) g.line(l + h * 0.5f, t + h * 0.3f, x1, t + h * 0.3f, h * 0.16f, 0x80FFFFFF);
         }
+        g.stroke(s, 3.4f, edge);
     }
 
-    private void heading(Gfx g, String label, float x, float y) {
-        g.rect(x, y - 22, x + 6, y + 2, verm);
-        text(g, label, x + 18, y, 30, fg, Gfx.LEFT, true);
-    }
+    // ---------------------------------------------------------------- 标题
 
-    private void missionList(Gfx g, float l, float t, float w) {
-        for (int i = 0; i < 3; i++) {
-            float y = t + i * 62;
-            boolean done = world.missions.done[i];
-            text(g, world.missions.text(i), l, y, 24, done ? green : fg, Gfx.LEFT, false);
-            float prog = world.missions.progress[i] / (float) world.missions.target(i);
-            meterLine(g, l, y + 16, w, done ? 1 : prog, done ? green : verm, 3.6f);
-        }
-    }
+    private static final String NAME = "雪地顺风车";
 
     private void title(Gfx g) {
-        float in = Math.min(1, screenT / 0.9f);
-        in = 1 - (1 - in) * (1 - in) * (1 - in);
-        // 竖排题字
-        float tx = insetL + 128;
-        assets.glow.at(g, tx, 330, 0, 4.4f, 12f, Col.a(paper, 0.85f * in));
-        String name = "雪地顺风车";
-        for (int i = 0; i < name.length(); i++) {
-            float a = Math.max(0, Math.min(1, screenT * 2.6f - i * 0.28f));
-            g.text(name.substring(i, i + 1), tx, 138 + i * 92 + (1 - a) * 14, 84, Col.a(fg, a), Gfx.CENTER, true);
+        float cx = width * 0.695f;
+        float size = 112, step = size * 1.01f;
+        for (int i = 0; i < NAME.length(); i++) {
+            float k = pop(i);
+            if (screenT < i * 0.045f) continue;
+            g.save();
+            g.translate(cx + (i - 2) * step, 196 + (float) Math.sin(uiT * 2.2f + i * 1.3f) * 4);
+            g.rotate((i % 2 == 0 ? -4 : 4) + (float) Math.sin(uiT * 1.6f + i) * 1.2f);
+            g.scale(k, k);
+            g.logo(NAME.substring(i, i + 1), 0, size * 0.36f, size, 0xFFD9F3FF, 0xFF3C9DDB, INK, 18, Gfx.CENTER);
+            g.restore();
         }
-        seal(g, tx + 80, 520, "顺风", 25, Math.max(0, Math.min(1, screenT * 2 - 1.6f)));
-        String sub = "虚空领主下山记";
-        for (int i = 0; i < sub.length(); i++) {
-            text(g, sub.substring(i, i + 1), tx + 80, 118 + i * 30, 22, Col.a(soft, in), Gfx.CENTER, false);
-        }
-
-        float pulse = 0.55f + 0.45f * (float) Math.sin(uiT * 2.8f);
-        float cx = width * 0.5f;
-        assets.glow.at(g, cx, 650, 0, 6.6f, 1.6f, Col.a(paper, 0.85f * in));
-        g.text("轻触出发", cx, 661, 32, Col.a(fg, (0.45f + 0.55f * pulse) * in), Gfx.CENTER, true);
-        g.line(cx - 170, 650, cx - 96, 650, 1.5f, Col.a(fg, 0.4f * pulse * in));
-        g.line(cx + 96, 650, cx + 170, 650, 1.5f, Col.a(fg, 0.4f * pulse * in));
-
-        float r = width - insetR - 44, l = r - 420;
-        assets.glow.at(g, (l + r) / 2, 190, 0, 10.5f, 7f, Col.a(paper, 0.9f * in));
-        heading(g, "任务", l, 76);
-        text(g, "等级 " + (world.missions.level() + 1) + " · 得分 ×" + world.missions.multiplier(), r, 74, 21, soft,
-                Gfx.RIGHT, false);
-        missionList(g, l, 136, r - l);
-
+        button(g, "开始", -1, cx, 352, 330, 104, B_START, 3);
+        button(g, null, Icons.LIST, cx - 123, 476, 84, 80, B_TASKS, 4);
+        toggle(g, Icons.MUSIC, cx - 30, 476, musicOn, B_MUSIC, 5);
+        toggle(g, Icons.SOUND, cx + 56, 476, sfxOn, B_SFX, 6);
+        toggle(g, Icons.VIBRATE, cx + 142, 476, vibOn, B_VIB, 7);
         if (best > 0) {
-            text(g, "最远 " + best + " 米", insetL + 44, 682, 24, fg, Gfx.LEFT, false);
-            assets.bell.at(g, insetL + 230, 672, 0, 0.82f, 0.82f, 0xFFFFFFFF);
-            text(g, "" + totalBells, insetL + 250, 682, 24, fg, Gfx.LEFT, false);
-        }
-        float ty = 678;
-        float bx = r - 236;
-        assets.glow.at(g, r - 150, 668, 0, 6.6f, 1.8f, Col.a(paper, 0.9f * in));
-        toggles(g, bx, ty, false);
-        // 魂火颜色
-        float sx = bx - 100;
-        g.circle(sx, 668, 15, SOUL[soul]);
-        g.stroke(circle(sx, 668, 20), 1.6f, Col.a(fg, 0.6f));
-        text(g, "魂火", sx - 30, 677, 24, soft, Gfx.RIGHT, false);
-        button(sx - 96, 628, sx + 36, 710, B_SOUL);
-    }
-
-    private Shape circle(float x, float y, float r) {
-        float k = r * 0.5523f;
-        s.reset();
-        s.move(x - r, y).cubic(x - r, y - k, x - k, y - r, x, y - r).cubic(x + k, y - r, x + r, y - k, x + r, y)
-                .cubic(x + r, y + k, x + k, y + r, x, y + r).cubic(x - k, y + r, x - r, y + k, x - r, y).close();
-        return s;
-    }
-
-    /** 规则里用的飘字颜色换成颜料色 */
-    private int pigment(int c) {
-        switch (c) {
-            case 0xFFBDF5C8:
-            case 0xFF9DFFB0:
-                return green;
-            case 0xFF9BE8FF:
-                return scene.night > 0.5f ? 0xFF8FD0E4 : 0xFF23627F;
-            case 0xFFFFC266:
-            case 0xFFFFB347:
-                return scene.night > 0.5f ? 0xFFF0B766 : 0xFF9A5A14;
-            case 0xFFFFFFFF:
-                return fg;
-            default:
-                return verm;
+            String b = best + " 米";
+            float tw = g.textWidth(b, 34, true);
+            Icons.draw(g, Icons.FLAG, cx - tw / 2 - 22, 566, 17, RED);
+            g.text(b, cx + 10, 578, 34, INK, Gfx.CENTER, true);
         }
     }
+
+    // ---------------------------------------------------------------- 局内
 
     private void hud(Gfx g) {
         Player p = world.p;
-        float l = insetL + 40, r = width - insetR - 40;
+        float l = insetL + 30, r = width - insetR - 30, bh = 66;
+        if (hurtFlash > 0) g.rect(0, 0, width, 720, Col.a(RED, hurtFlash * 0.16f));
+        g.rect(0, 0, width, bh, Col.mix(0xD9CFE6E4, 0xD98F9BD0, scene.night));
+        g.rect(0, bh, width, bh + 3, Col.mix(0xFF7FB0B8, 0xFF39427A, scene.night));
 
-        // 逼近的雪崩：左缘泛起朱砂
-        double gap = p.x - world.ax;
-        if (world.running && !world.over && gap < 900) {
-            float danger = (float) Math.max(0, Math.min(1, (900 - gap) / 600));
-            float blink = 0.65f + 0.35f * (float) Math.sin(uiT * (6 + danger * 10));
-            assets.glow.at(g, -10, 380, 0, 1.6f + danger * 1.2f, 12f, Col.a(0xFFC63A2B, danger * blink * 0.8f));
-            if (gap < 420) {
-                seal(g, insetL + 46, 380, "快跑", 28, 0.6f + 0.4f * blink);
+        g.text("" + world.meters(), l, 50, 48, INK, Gfx.LEFT, true);
+
+        // 三颗心
+        for (int i = 0; i < Player.HP; i++) {
+            float x = l + 186 + i * 46, y = 33, k = 1;
+            boolean full = i < p.hp;
+            if (i == lostHeart && heartPop < 0.5f && !full) {
+                float q = heartPop / 0.5f;
+                Scene.heart(g, s2, x, y + 30 * q * q, 17 * (1 + q * 0.7f), Col.a(RED, 1 - q), Col.a(INK, 1 - q), 3.4f);
             }
+            if (full && p.hp == 1) k = 1 + 0.12f * (float) Math.sin(uiT * 9);
+            Scene.heart(g, s2, x, y, 16 * k, full ? RED : 0xFFE9E6D3, INK, 3.4f);
         }
 
-        assets.glow.at(g, l + 90, 80, 0, 6.2f, 3.3f, Col.a(paper, 0.72f));
-        String m = world.meters() + "";
-        text(g, m, l, 76, 58, fg, Gfx.LEFT, true);
-        text(g, "米", l + g.textWidth(m, 58, true) + 8, 76, 24, soft, Gfx.LEFT, false);
-        assets.bell.at(g, l + 10, 106, 0, 0.78f, 0.78f, 0xFFFFFFFF);
-        text(g, "" + world.bells, l + 30, 116, 25, fg, Gfx.LEFT, false);
-        if (world.missions.multiplier() > 1) {
-            text(g, "×" + world.missions.multiplier(), l + 122, 116, 25, verm, Gfx.LEFT, true);
-        }
-
-        // 顺风槽
+        // 无敌槽
         float cx = width / 2, bw = 300;
-        boolean boosting = world.boost > 0;
-        float f = boosting ? world.boost / 5f : world.meter;
-        assets.glow.at(g, cx, 46, 0, 7.4f, 1.3f, Col.a(paper, 0.75f));
-        int mc = boosting ? Col.mix(0xFFD98A1F, 0xFFF2C14E, 0.5f + 0.5f * (float) Math.sin(uiT * 18)) : verm;
-        meterLine(g, cx - bw / 2, 46, bw, f, mc, 5);
-        text(g, boosting ? "冲刺" : "顺风", cx - bw / 2 - 18, 54, 22, boosting ? verm : fg, Gfx.RIGHT, boosting);
-
-        // 坐骑与道具
-        float ix = cx + bw / 2 + 44;
-        if (p.mount != Player.NONE) {
-            float frac = Math.max(0, p.mountT / Player.MOUNT_TIME[p.mount]);
-            text(g, Player.MOUNT_NAMES[p.mount], cx, 88, 24, fg, Gfx.CENTER, true);
-            meterLine(g, cx - 56, 102, 112, frac, frac < 0.25f ? verm : green, 3.4f);
-            float shown = Player.MOUNT_TIME[p.mount] - p.mountT;
-            if (shown < 3.5f) {
-                float a = Math.min(1, (3.5f - shown) / 0.6f);
-                text(g, Player.MOUNT_HINTS[p.mount], cx, 134, 21, Col.a(verm, a), Gfx.CENTER, false);
-            }
+        boolean on = world.boost > 0;
+        float f = on ? world.boost / World.BOOST_TIME : world.meter;
+        int c = on ? Col.mix(scene.soul, 0xFFFFE27A, 0.5f + 0.5f * (float) Math.sin(uiT * 18)) : 0xFFFFC93D;
+        bar(g, cx - bw / 2, 21, bw, 25, f, c, INK);
+        Scene.bolt(g, s2, cx - bw / 2 - 2, 33, 24, on ? c : 0xFFFFC93D, INK, 3.4f);
+        if (p.mount != Player.NONE) { // 坐骑还能骑多久
+            float q = Math.max(0, p.mountT / Player.MOUNT_TIME[p.mount]);
+            missionIcon(g, Missions.RIDE + p.mount - 1, cx + bw / 2 + 60, 33, 21, INK);
+            bar(g, cx + bw / 2 + 92, 25, 110, 17, q, q < 0.25f ? RED : 0xFF7CC944, INK);
         }
-        if (world.magnet > 0) {
-            chip(g, ix, 46, "磁", world.magnet / 10f, verm);
-            ix += 58;
-        }
-        if (world.shield) chip(g, ix, 46, "护", 1, scene.night > 0.5f ? 0xFF8FD0E4 : 0xFF23627F);
 
-        // 暂停
         float px = r - 14;
-        g.line(px - 8, 44, px - 8, 68, 4.5f, fg);
-        g.line(px + 8, 44, px + 8, 68, 4.5f, fg);
-        button(px - 64, 0, px + 54, 120, B_PAUSE);
+        Icons.draw(g, Icons.PAUSE, px, 33, 24, INK);
+        hot(px - 66, 0, width, 124, B_PAUSE);
 
-        // 开局提示
-        int runs = store.get("runs", 0);
-        if (world.time < 7 && runs <= 3 && !world.over) {
-            float a = (float) Math.min(1, Math.min(world.time, 7 - world.time));
-            assets.glow.at(g, width / 2, 668, 0, 16f, 1.8f, Col.a(paper, 0.92f * a));
-            assets.glow.at(g, width / 2, 668, 0, 13f, 1.4f, Col.a(paper, a));
-            g.text("轻点跳跃　·　空中按住翻跟头　·　落地前松手", width / 2, 677, 26, Col.a(fg, a), Gfx.CENTER, false);
-        }
-
-        // 飘字：最新的在最上面
-        for (Fx.Label lb : world.fx.labels) {
-            if (lb.t > lb.dur) continue;
-            int rank = 0;
-            for (Fx.Label o : world.fx.labels) {
-                if (o != lb && o.t <= o.dur && (o.t < lb.t || o.t == lb.t && o.hashCode() < lb.hashCode())) rank++;
+        // 连击：唯一会跳出来的字
+        if (shownCombo >= 2) {
+            float q = Math.min(1, comboPop / 0.16f), k = 1 + 0.5f * (1 - q) * (1 - q);
+            float al = world.combo > 0 ? 1 : Math.max(0, 1 - comboPop * 2.5f);
+            float size = 56 + Math.min(34, shownCombo * 1.6f);
+            if (al > 0) {
+                g.save();
+                g.translate(r - 86, 158);
+                g.rotate(-6);
+                g.scale(k, k);
+                g.logo("×" + shownCombo, 0, size * 0.36f, size, 0xFFFFF0A0, shownCombo >= 10 ? 0xFFFF7A3C : 0xFFFFB52E, INK, 13, Gfx.CENTER);
+                g.restore();
+                float left = Math.max(0, Math.min(1, world.comboT / 4.2f));
+                g.line(r - 86 - 44 * left, 204, r - 86 + 44 * left, 204, 6, INK);
             }
-            float a = Math.min(1, (lb.dur - lb.t) / 0.3f);
-            float q = Math.min(1, lb.t / 0.2f);
-            float pop = 1 + 0.28f * (1 - q) * (1 - q);
-            text(g, lb.text, width * 0.5f, 178 + rank * 46 - lb.t * 10, lb.size * pop, Col.a(pigment(lb.color), a * (0.3f + 0.7f * q)),
-                    Gfx.CENTER, true);
         }
+        // 任务完成：图标牌子从上面掉下来，停一下再收回去
+        if (missionT < 2.2f) {
+            float in = back(missionT / 0.3f), out = Noise.smooth(1.85f, 2.2f, missionT);
+            float y = 122 - 130 * (1 - in) - 150 * out;
+            card(g, cx - 74, y - 34, cx + 74, y + 34);
+            missionIcon(g, world.missions.type(missionSlot), cx - 32, y, 23, INK);
+            tick(g, cx + 32, y, 19);
+        }
+        if (runs <= 2 && !world.over && screen == PLAY) hint(g);
+    }
 
-        // 结束：墨/纸从主角处晕开
-        if (world.over) {
-            float q = Noise.smooth(0.5f, 1.5f, world.overT);
-            if (q > 0) {
-                boolean deep = world.fellInCrevasse;
-                int c = deep ? 0xFF161C2B : paper;
-                u[0] = (float) (world.p.x - scene.camX) * scene.zoom;
-                u[1] = Math.min(680, (float) (world.p.y - scene.camY) * scene.zoom - 40);
-                u[2] = q * ((float) Math.hypot(width, 720) + 340);
-                u[3] = ((c >> 16) & 255) / 255f;
-                u[4] = ((c >> 8) & 255) / 255f;
-                u[5] = (c & 255) / 255f;
-                u[6] = 1;
-                g.effect(Shaders.BLOOM, null, 0, 0, width, 720, u, assets.noise);
-                if (q >= 1) g.rect(0, 0, width, 720, c);
+    private void tick(Gfx g, float x, float y, float r) {
+        s2.reset();
+        s2.move(x - r * 0.8f, y).line(x - r * 0.15f, y + r * 0.62f).line(x + r * 0.85f, y - r * 0.6f);
+        g.stroke(s2, r * 0.62f, 0xFF2F6B17);
+        g.stroke(s2, r * 0.3f, 0xFF9BE05A);
+    }
+
+    /** 前两局用手势图示教：该跳时画一根往上划的手指，该铲时往下，该打时点一下 */
+    private void hint(Gfx g) {
+        Player p = world.p;
+        if (p.mount == Player.YAK || p.mount == Player.WOK || world.boost > 0) return;
+        int want = 0;
+        double near = Math.max(330, p.speed * 1.05);
+        for (Entity e : world.ents) {
+            double dx = e.x - p.x;
+            if (e.dead || dx < 40 || dx > near || e.passed) continue;
+            near = dx;
+            want = e.type == Entity.ROCK || e.type == Entity.STUMP || e.type == Entity.CABIN || e.type == Entity.PENCIL && e.home < 40 ? 1
+                    : e.type == Entity.SHEET || e.type == Entity.PENCIL ? 2 : e.foe() && e.type != Entity.BALL ? 3 : want;
+        }
+        for (double x = p.x + 20; x < p.x + near; x += 20) {
+            if (world.ter.gap(x)) {
+                want = 1;
+                break;
             }
+        }
+        if (want == 0 || !p.grounded) return;
+        float x = width * 0.5f, y = 590, q = (uiT * 1.5f) % 1, e = Noise.smooth(0.1f, 0.7f, q);
+        float al = Noise.smooth(0, 0.12f, q) * (1 - Noise.smooth(0.82f, 1, q));
+        if (want == 3) {
+            float k = 1 - 0.22f * (float) Math.sin(Math.min(1, q * 2) * Math.PI);
+            g.stroke(ring(x, y, 34 + 46 * e), 6, Col.a(INK, 0.6f * (1 - e)));
+            dot(g, x, y, 34 * k, 1);
+        } else {
+            float dir = want == 1 ? -1 : 1, yy = y - dir * 60 + dir * 110 * e;
+            g.line(x, y - dir * 60, x, yy, 26, Col.a(INK, 0.22f * al));
+            s2.reset();
+            s2.move(x - 28, y + dir * 98).line(x, y + dir * 126).line(x + 28, y + dir * 98);
+            g.stroke(s2, 11, Col.a(INK, al));
+            dot(g, x, yy, 32, al);
         }
     }
 
-    private void chip(Gfx g, float x, float y, String ch, float frac, int color) {
-        g.circle(x, y, 20, Col.a(paper, 0.85f));
-        g.stroke(circle(x, y, 20), 1.6f, Col.a(color, 0.35f));
-        s.reset();
-        int n = (int) Math.ceil(36 * Math.min(1, frac));
-        for (int i = 0; i <= n; i++) {
-            double an = -Math.PI / 2 + Math.PI * 2 * Math.min(frac, i / 36.0);
-            float px = x + (float) Math.cos(an) * 20, py = y + (float) Math.sin(an) * 20;
-            if (i == 0) s.move(px, py);
-            else s.line(px, py);
-        }
-        g.stroke(s, 3, color);
-        g.text(ch, x, y + 8, 22, color, Gfx.CENTER, true);
+    private void dot(Gfx g, float x, float y, float r, float al) {
+        g.circle(x, y, r, Col.a(INK, al));
+        g.circle(x, y, r - 5, Col.a(0xFFB4EA66, al));
+    }
+
+    private Shape ring(float x, float y, float r) {
+        float k = r * 0.5523f;
+        s2.reset();
+        s2.move(x - r, y).cubic(x - r, y - k, x - k, y - r, x, y - r).cubic(x + k, y - r, x + r, y - k, x + r, y)
+                .cubic(x + r, y + k, x + k, y + r, x, y + r).cubic(x - k, y + r, x - r, y + k, x - r, y).close();
+        return s2;
+    }
+
+    // ---------------------------------------------------------------- 菜单
+
+    private void toggles(Gfx g, float cx, float cy, int index) {
+        toggle(g, Icons.MUSIC, cx - 150, cy, musicOn, B_MUSIC, index);
+        toggle(g, Icons.SOUND, cx - 50, cy, sfxOn, B_SFX, index + 1);
+        toggle(g, Icons.VIBRATE, cx + 50, cy, vibOn, B_VIB, index + 2);
+        toggle(g, -1, cx + 150, cy, showFps, B_FPS, index + 3);
     }
 
     private void pauseMenu(Gfx g) {
-        float in = Math.min(1, screenT / 0.25f);
-        g.rect(0, 0, width, 720, Col.a(paper, 0.9f * in));
-        g.grain(assets.paper, width, 720);
+        btnCount = 0;
+        g.rect(0, 0, width, 720, Col.a(0xFFF7F4E1, 0.78f * Math.min(1, screenT / 0.2f)));
         float cx = width / 2;
-        float left = cx - 260;
-        text(g, "暂停", left, 168, 54, fg, Gfx.CENTER, true);
-        primary(g, "继续", left, 278, 260, B_RESUME);
-        secondary(g, "重新开始", left, 370, 260, B_RESTART, fg);
-        secondary(g, "回到山顶", left, 462, 260, B_HOME, fg);
-        toggles(g, left - 135, 570, true);
-        g.line(cx, 130, cx, 590, 1.2f, Col.a(fg, 0.2f));
-        heading(g, "任务", cx + 70, 168);
-        missionList(g, cx + 70, 258, 380);
+        g.text("暂停", cx, 172, 74, INK, Gfx.CENTER, true);
+        button(g, "继续", Icons.PLAY, cx, 290, 330, 100, B_RESUME, 0);
+        button(g, null, Icons.AGAIN, cx - 113, 414, 104, 92, B_RESTART, 1);
+        button(g, null, Icons.LIST, cx, 414, 104, 92, B_TASKS, 2);
+        button(g, null, Icons.HOME, cx + 113, 414, 104, 92, B_HOME, 3);
+        toggles(g, cx, 548, 4);
     }
 
     private void overMenu(Gfx g) {
-        boolean deep = world.fellInCrevasse;
-        int bg = deep ? 0xFF161C2B : paper;
-        int ink = deep ? 0xFFEDE7D8 : fg;
-        int sub = deep ? 0xFF98A2BC : soft;
-        float in = Math.min(1, screenT / 0.6f);
-        in = 1 - (1 - in) * (1 - in);
-        g.rect(0, 0, width, 720, bg);
-        // 底部一抹远山
-        for (float x = 0; x < width; x += assets.mtnMid.w) {
-            g.tex(assets.mtnMid, x, 470, x + assets.mtnMid.w, 470 + assets.mtnMid.h, Col.a(deep ? 0xFF53648C : scene.col[4], 0.5f * in));
-        }
-        g.grain(assets.paper, width, 720);
-
-        float cx = width / 2, lc = cx - 250;
-        int old = paper;
-        paper = bg;
-        text(g, deep ? "掉进了冰裂缝" : "被雪崩追上了", lc, 136, 30, Col.a(sub, in), Gfx.CENTER, false);
-        String m = overMeters + "";
-        float mw = g.textWidth(m, 132, true);
-        text(g, m, lc - 16, 278 + (1 - in) * 24, 132, Col.a(ink, in), Gfx.CENTER, true);
-        text(g, "米", lc - 16 + mw / 2 + 14, 278, 30, Col.a(sub, in), Gfx.LEFT, false);
+        Scene.gridSheet(g, width, 0xFFF7F4E1, 0xFFCFE3E1, 0, 0);
+        float lx = width * 0.33f, rx = width * 0.71f;
+        float q = 1 - (float) Math.pow(1 - Math.min(1, Math.max(0, screenT - 0.1f) / 0.8f), 3);
+        String m = "" + Math.round(overMeters * q);
+        g.text(m, lx, 300, 170, INK, Gfx.CENTER, true);
+        g.text("米", lx + g.textWidth(m, 170, true) / 2 + 12, 300, 48, SOFT, Gfx.LEFT, true);
         if (newBest) {
-            float st = Math.max(0, Math.min(1, (screenT - 0.35f) * 5));
-            if (st > 0) {
+            float k = back((screenT - 0.9f) / 0.4f);
+            if (screenT > 0.9f) {
                 g.save();
-                g.translate(lc - 16 - mw / 2 - 62, 236);
-                float k = 1 + (1 - st) * 0.8f;
+                g.translate(lx, 118);
+                g.rotate(-4 + 1.4f * (float) Math.sin(uiT * 5));
                 g.scale(k, k);
-                g.rotate(-6);
-                seal(g, 0, 0, "新纪录", 24, st);
+                g.text("新纪录！", 0, 0, 54, RED, Gfx.CENTER, true);
                 g.restore();
             }
+        } else {
+            String b = best + "";
+            float tw = g.textWidth(b, 38, true);
+            Icons.draw(g, Icons.FLAG, lx - tw / 2 - 14, 118, 19, RED);
+            g.text(b, lx + 16, 132, 38, SOFT, Gfx.CENTER, true);
         }
-        text(g, "最远 " + best + " 米　·　得分 " + overScore + "（×" + overMult + "）", lc, 348, 25, Col.a(ink, in),
-                Gfx.CENTER, false);
-        assets.bell.at(g, lc - 34, 394, 0, 0.9f, 0.9f, Col.a(0xFFFFFFFF, in));
-        text(g, "+" + world.bells, lc - 12, 404, 27, Col.a(deep ? 0xFFF2C14E : 0xFF9A5A14, in), Gfx.LEFT, true);
+        stat(g, lx - 130, 384, Icons.CLAW, "" + overKills);
+        stat(g, lx + 34, 384, Icons.COMBO, "" + overCombo);
+        stat(g, lx + 198, 384, Icons.STAR, "" + overScore);
 
-        g.line(cx + 6, 120, cx + 6, 420, 1.2f, Col.a(ink, 0.2f * in));
-        g.rect(cx + 60, 118, cx + 66, 142, deep ? 0xFFE8634F : verm);
-        text(g, "任务", cx + 78, 140, 30, Col.a(ink, in), Gfx.LEFT, true);
         for (int i = 0; i < 3; i++) {
-            float y = 208 + i * 72;
-            int c = overDone[i] ? (deep ? 0xFF7FD0A8 : green) : ink;
-            text(g, (overDone[i] ? "✓ " : "") + overText[i], cx + 60, y, 24, Col.a(c, in), Gfx.LEFT, false);
-            float q = overDone[i] ? 1 : overProg[i];
-            g.line(cx + 60, y + 18, cx + 440, y + 18, 1.6f, Col.a(ink, 0.2f));
-            if (q * in > 0.004f) g.line(cx + 60, y + 18, cx + 60 + 380 * Math.min(1, q * in), y + 18, 3.6f, overDone[i] ? c : (deep ? 0xFFE8634F : verm));
+            float y = 168 + i * 104, k = pop(i + 2);
+            if (screenT < (i + 2) * 0.045f) continue;
+            g.save();
+            g.translate(rx, y);
+            g.scale(k, k);
+            card(g, -225, -42, 225, 42);
+            missionIcon(g, overType[i], -176, 0, 27, INK);
+            if (overDone[i]) {
+                bar(g, -122, -12, 250, 25, 1, 0xFF7CC944, INK);
+                tick(g, 178, 0, 22);
+            } else {
+                bar(g, -126, -12, 212, 25, overProg[i] / (float) overGoal[i], 0xFFFFC93D, INK);
+                g.text(overProg[i] + "/" + overGoal[i], 156, 9, 24, SOFT, Gfx.CENTER, true);
+            }
+            g.restore();
         }
-        paper = old;
-        if (screenT > 0.55f) {
-            primary(g, "再来一次", cx + 140, 540, 300, B_RESTART);
-            secondary(g, "回到山顶", cx - 190, 540, 240, B_HOME, ink);
+        button(g, "再来", Icons.AGAIN, width / 2 + 62, 584, 340, 108, B_RESTART, 5);
+        button(g, null, Icons.HOME, width / 2 - 194, 584, 124, 108, B_HOME, 6);
+    }
+
+    private void stat(Gfx g, float x, float y, int icon, String v) {
+        Icons.draw(g, icon, x - 26, y, 20, icon == Icons.STAR ? 0xFFF5B82E : INK);
+        g.text(v, x + 6, y + 14, 40, INK, Gfx.LEFT, true);
+    }
+
+    private void tasks(Gfx g) {
+        Scene.gridSheet(g, width, 0xFFF7F4E1, 0xFFCFE3E1, 0, 0);
+        float cx = width / 2;
+        button(g, null, Icons.BACK, insetL + 88, 74, 96, 84, B_BACK, 0);
+        int lv = world.missions.level();
+        g.text("等级 " + (lv + 1), cx, 92, 52, INK, Gfx.CENTER, true);
+        float half = g.textWidth("等级 " + (lv + 1), 52, true) / 2;
+        Icons.draw(g, Icons.STAR, cx - half - 40, 74, 26, 0xFFF5B82E);
+        g.text("得分 ×" + world.missions.multiplier(), cx + half + 24, 90, 28, SOFT, Gfx.LEFT, true);
+        for (int i = 0; i < 3; i++) {
+            float y = 196 + i * 116, k = pop(i + 1);
+            if (screenT < (i + 1) * 0.045f) continue;
+            boolean done = world.missions.done[i];
+            g.save();
+            g.translate(cx, y);
+            g.scale(k, k);
+            card(g, -400, -48, 400, 48);
+            missionIcon(g, world.missions.type(i), -342, 0, 30, INK);
+            g.text(world.missions.text(i), -284, 13, 36, INK, Gfx.LEFT, true);
+            int now = world.missions.progress[i], goal = world.missions.target(i);
+            if (done) tick(g, 340, 0, 26);
+            else {
+                bar(g, 84, -13, 200, 26, now / (float) goal, 0xFFFFC93D, INK);
+                g.text(now + "/" + goal, 340, 9, 25, SOFT, Gfx.CENTER, true);
+            }
+            g.restore();
+        }
+        // 魂火颜色：等级解锁
+        float step = 92, x0 = cx - step * (SOUL.length - 1) / 2;
+        for (int i = 0; i < SOUL.length; i++) {
+            float x = x0 + i * step, y = 598, k = pop(i / 2 + 3) * spring[B_SOUL + i];
+            boolean open = SOUL_LEVEL[i] <= lv;
+            g.save();
+            g.translate(x, y);
+            g.scale(k, k);
+            if (i == soul) g.circle(0, 0, 41, INK);
+            if (i == soul) g.circle(0, 0, 36, 0xFFFFFDF2);
+            g.circle(0, 0, 30, INK);
+            g.circle(0, 0, 26, open ? SOUL[i] : 0xFFD8D5C2);
+            if (open) g.circle(-8, -9, 6, 0x80FFFFFF);
+            else {
+                Icons.draw(g, Icons.LOCK, 0, -1, 15, 0xFF8E8B7A);
+                g.text("" + (SOUL_LEVEL[i] + 1), 0, 62, 24, SOFT, Gfx.CENTER, true);
+            }
+            g.restore();
+            hot(x - 44, y - 44, x + 44, y + 44, B_SOUL + i);
         }
     }
 }
