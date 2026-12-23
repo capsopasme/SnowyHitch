@@ -177,13 +177,15 @@ public final class World {
             if (fellInCrevasse && overT < 1.2f) {
                 p.vy += G * dt;
                 p.y += p.vy * dt;
-                p.ang -= 4 * dt;
+                p.x += p.vx * dt;
+                p.vx *= Math.exp(-5 * dt);
             }
             return;
         }
         if (holding) holdT += dt;
         buffer -= dt;
         if (p.tumble > 0) p.tumble -= dt;
+        if (p.slowT > 0) p.slowT -= dt;
         if (p.invuln > 0) p.invuln -= dt;
         if (magnet > 0) magnet -= dt;
         if (bellChainT > 0) {
@@ -288,8 +290,10 @@ public final class World {
         double s = p.speed;
         s += (G * Math.sin(th) * 0.62 - k * s * s) * dt;
         double min = minSpeed();
-        if (s < min) s = Math.min(min, s + (boost > 0 ? 2200 : 420) * dt);
-        s = Math.min(s, maxSpeed());
+        if (p.slowT > 0) s += (p.slowTo - s) * (1 - Math.exp(-11 * dt)); // 摔倒：急促但连续地掉速
+        else if (s < min) s = Math.min(min, s + (boost > 0 ? 1700 : 420) * dt);
+        double max = maxSpeed();
+        if (s > max) s -= (s - max) * Math.min(1, 2.5 * dt); // 冲刺结束后慢慢收回来
         p.speed = s;
         double nx = p.x + s * Math.cos(th) * dt;
         double vy = s * Math.sin(th);
@@ -310,13 +314,9 @@ public final class World {
         p.vx = s * Math.cos(th);
         p.vy = vy;
         p.sinceGround = 0;
-        if (p.tumble > 0) {
-            p.ang -= 11 * dt * Math.min(1, p.tumble * 2);
-            if (p.tumble < 0.3f) p.ang = turnToward(p.ang, th, 14 * dt);
-        } else {
-            double blend = 1 - Math.exp(-20 * dt);
-            p.ang += wrap(th - p.ang) * blend;
-        }
+        // 摔倒时的翻滚只是动画（见 Rig），这里的朝向始终贴着坡面
+        double blend = 1 - Math.exp((p.tumble > 0 ? -12 : -20) * dt);
+        p.ang += wrap(th - p.ang) * blend;
     }
 
     private void stepLine(float dt) {
@@ -350,9 +350,8 @@ public final class World {
     private void stepKite(float dt) {
         p.airTime += dt;
         double target = holding ? -470 : 250;
-        double rate = holding ? 2300 : 1000;
-        p.vy = approach(p.vy, target, rate * dt);
-        p.vx = approach(p.vx, boost > 0 ? 1400 : 900, 500 * dt);
+        p.vy += (target - p.vy) * (1 - Math.exp(-(holding ? 6 : 3.4) * dt));
+        p.vx += ((boost > 0 ? 1400 : 900) - p.vx) * (1 - Math.exp(-2 * dt));
         p.speed = p.vx;
         p.x += p.vx * dt;
         p.y += p.vy * dt;
@@ -374,10 +373,13 @@ public final class World {
         p.airTime += dt;
         p.sinceGround += dt;
         double gk = p.mount == Player.HARE ? 0.93 : p.mount == Player.YAK ? 1.06 : 1;
-        p.vy += G * gk * dt;
+        // 顶点附近稍稍滞空，下落时更干脆
+        double apex = p.stomping ? 1 : Math.abs(p.vy) < 150 ? 0.72 : p.vy > 0 ? 1.07 : 1;
+        p.vy += G * gk * apex * dt;
         if (p.stomping) p.vy += 4200 * dt;
         p.vy = Math.min(p.vy, 2100);
-        if (boost > 0) p.vx = approach(p.vx, 1400, 1100 * dt);
+        if (p.slowT > 0) p.vx += (p.slowTo - p.vx) * (1 - Math.exp(-11 * dt));
+        else if (boost > 0) p.vx = approach(p.vx, 1400, 1100 * dt);
         else if (p.vx < 420 && p.tumble <= 0) p.vx = approach(p.vx, 420, 400 * dt);
         p.x += p.vx * dt;
         p.y += p.vy * dt;
@@ -395,7 +397,7 @@ public final class World {
         }
         // 翻跟头
         if (p.tumble > 0) {
-            p.ang -= 11 * dt;
+            p.ang = turnToward(p.ang, ter.angle(p.x + p.vx * 0.2), 9 * dt);
         } else {
             boolean flipping = canAct && (p.mount == Player.NONE || p.mount == Player.HARE);
             if (flipping) p.angVel = approach(p.angVel, -FLIP_SPEED, FLIP_ACC * dt);
@@ -496,7 +498,7 @@ public final class World {
             return;
         }
         fellInCrevasse = true;
-        p.vx *= 0.2;
+        p.vx *= 0.45;
         gameOver();
     }
 
@@ -561,7 +563,8 @@ public final class World {
                 emit(E_LAND, (int) Math.max(0, hit));
             }
         } else {
-            p.speed = Math.max(330, along * 0.5);
+            p.speed = Math.max(330, Math.min(maxSpeed(), along));
+            p.slowTo = Math.max(330, along * 0.45);
         }
         p.airTime = 0;
         p.sinceGround = 0;
@@ -598,16 +601,16 @@ public final class World {
             emit(E_SHIELD, 0);
             return;
         }
-        p.tumble = 0.95f;
-        p.invuln = 2.1f;
-        p.speed *= 0.5;
-        p.vx *= 0.5;
+        p.tumble = Rig.CRASH_TIME - 0.05f;
+        p.invuln = 2.2f;
+        p.slowT = 0.3f;
+        p.slowTo = Math.max(330, p.speed * 0.45);
         meter *= 0.35f;
         bellChain = 0;
         p.stomping = false;
         shake = 1;
         fx.burst(Fx.PUFF, p.x, p.y - 20, 12, 260, 80, 0.7f, 10, 0xFFFFFFFF, (float) p.vx * 0.5f);
-        fx.burst(Fx.STAR, p.x, p.y - 60, 5, 180, 100, 0.8f, 7, 0xFFFFE27A, (float) p.vx);
+        fx.burst(Fx.STAR, p.x, p.y - 60, 5, 180, 100, 0.8f, 6, 0xFFC63A2B, (float) p.vx);
         emit(E_CRASH, 0);
     }
 
@@ -677,6 +680,7 @@ public final class World {
         meter = 0;
         boosts++;
         p.tumble = 0;
+        p.slowT = 0;
         shake = 0.5f;
         fx.add(Fx.RING, p.x, p.y - 35, (float) p.speed, 0, 0.4f, 20, 0xFFFFE27A);
         fx.label("顺风冲刺！", 0xFFFFD257, 42);

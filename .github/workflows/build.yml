@@ -8,11 +8,14 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write # 发布 Release 需要
+  contents: read
 
 jobs:
   apk:
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.ver.outputs.tag }}
+      name: ${{ steps.ver.outputs.name }}
     steps:
       - uses: actions/checkout@v4
 
@@ -84,16 +87,59 @@ jobs:
           name: SnowyHitch-apk
           path: SnowyHitch-*.apk
 
+  # 在模拟器上实际启动游戏：着色器编译、素材生成、开局到结算走一遍
+  smoke:
+    needs: apk
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: SnowyHitch-apk
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          profile: pixel_7
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: bash tools/ci/smoke.sh SnowyHitch-${{ needs.apk.outputs.name }}.apk
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smoke-screenshots
+          path: shots/
+          if-no-files-found: ignore
+
+  release:
+    needs: [apk, smoke]
+    if: startsWith(needs.apk.outputs.tag, 'v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # 发布 Release 需要
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: SnowyHitch-apk
+
       - name: Publish release
-        if: startsWith(steps.ver.outputs.tag, 'v')
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.ver.outputs.tag }}
-          APK: SnowyHitch-${{ steps.ver.outputs.name }}.apk
+          TAG: ${{ needs.apk.outputs.tag }}
+          APK: SnowyHitch-${{ needs.apk.outputs.name }}.apk
         run: |
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
             gh release upload "$TAG" "$APK" --repo "$GITHUB_REPOSITORY" --clobber
           else
             gh release create "$TAG" "$APK" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-              --title "雪地顺风车 $TAG" --notes "下载 APK 直接安装。横屏、离线，只用到震动权限。"
+              --title "雪地顺风车 $TAG" --notes "下载 APK 直接安装（需要安卓 13 及以上）。横屏、离线，只用到震动权限。"
           fi

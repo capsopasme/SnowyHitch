@@ -21,6 +21,8 @@ public final class Player {
 
     public float tumble;            // 摔倒剩余时间
     public float invuln;
+    public float slowT;             // 摔倒后减速的缓冲时间
+    public double slowTo;
     public int mount;
     public float mountT;
     public int airJumps;
@@ -37,7 +39,8 @@ public final class Player {
         roof = null;
         line = null;
         ang = angVel = spun = wokSpin = airTime = sinceGround = 0;
-        tumble = invuln = mountT = squash = stride = 0;
+        tumble = invuln = mountT = squash = stride = slowT = 0;
+        slowTo = 0;
         mount = NONE;
         airJumps = 0;
         stomping = false;

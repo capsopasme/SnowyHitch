@@ -133,6 +133,27 @@ public class Sim {
         for (int i = 0; i < 30; i++) w.step(1f / 120);
         check(!w.shield && ev[World.E_CRASH] == 0 && ev[World.E_SHIELD] == 1, "护身铃挡一次");
 
+        // 摔倒：速度连续地掉下来、身体不在物理层里打转，之后能重新站起
+        ev = new int[20];
+        w = fresh(ev);
+        Entity log = new Entity(Entity.ROCK, w.p.x + 40, w.ter.y(w.p.x + 40));
+        log.r = 26;
+        w.ents.add(log);
+        double prev = w.p.speed, worst = 0, start = 0;
+        for (int i = 0; i < 200; i++) {
+            w.step(1f / 120);
+            if (start == 0 && w.p.tumble > 0) start = prev;
+            if (w.p.tumble > 0) {
+                worst = Math.max(worst, prev - w.p.speed);
+                double off = Math.abs(Math.IEEEremainder(w.p.ang - w.ter.angle(w.p.x), Math.PI * 2));
+                if (w.p.grounded) check(off < 0.6, "摔倒时朝向偏离坡面 " + off);
+            }
+            prev = w.p.speed;
+        }
+        check(ev[World.E_CRASH] == 1 && start > 500, "撞石头会摔");
+        check(worst < start * 0.12, "摔倒掉速过猛 " + worst + " / " + start);
+        check(w.p.tumble <= 0 && w.p.speed >= 500, "爬起来后恢复速度 " + w.p.speed);
+
         // 掉进裂缝：没有坐骑就结束，有坐骑会被弹上来
         for (int kind : new int[]{Player.NONE, Player.HARE}) {
             ev = new int[20];
@@ -170,7 +191,7 @@ public class Sim {
 
             public void music(int l) {}
         };
-        Game g = new Game(store, mute, 1);
+        Game g = new Game(store, mute, 1, Assets.bake());
         g.resize(1600, 0, 0);
         for (int i = 0; i < 60; i++) g.update(1f / 120);
         g.down(800, 400);

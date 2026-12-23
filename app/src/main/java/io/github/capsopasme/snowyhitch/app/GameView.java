@@ -2,51 +2,75 @@ package io.github.capsopasme.snowyhitch.app;
 
 import android.content.Context;
 import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.os.SystemClock;
+import android.util.Log;
 import android.view.Choreographer;
 import android.view.DisplayCutout;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowInsets;
 
+import io.github.capsopasme.snowyhitch.game.Assets;
 import io.github.capsopasme.snowyhitch.game.Game;
 
-/** 画面与主循环：每个垂直同步推进一次逻辑并重画；暂停页静止后停止调度。 */
+/**
+ * 画面与主循环：每个垂直同步推进一次逻辑并重画；暂停页静止后停止调度。
+ * 启动时笔墨素材在后台线程里画好，期间显示一张宣纸。
+ */
 final class GameView extends View implements Choreographer.FrameCallback {
-    private final Game game;
-    private final Audio audio;
-    private final CanvasGfx gfx = new CanvasGfx();
+    private static final String TAG = "SnowyHitch";
+
+    private final CanvasGfx gfx;
+    private final Paint loading = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private Game game; // 素材画好之前为 null
     private float scale = 1.5f;
-    private long last;
-    private boolean running, scheduled;
+    private long last, lastDraw, statSince;
+    private float worst;
+    private int frames;
+    private boolean running, scheduled, logged;
 
     GameView(Context ctx, Prefs prefs, Audio audio) {
         super(ctx);
-        this.audio = audio;
+        gfx = new CanvasGfx(ctx.getAssets());
+        loading.setColor(0xFF23242B);
+        loading.setTextAlign(Paint.Align.CENTER);
         Haptics haptics = new Haptics(ctx);
+        long start = SystemClock.uptimeMillis();
+        new Thread(() -> {
+            Assets assets = Assets.bake();
+            Log.i(TAG, "素材生成用时 " + (SystemClock.uptimeMillis() - start) + " ms");
+            post(() -> ready(prefs, audio, haptics, assets));
+        }, "ink").start();
+    }
+
+    private void ready(Prefs prefs, Audio audio, Haptics haptics, Assets assets) {
         game = new Game(prefs, new Game.Platform() {
             @Override
             public void sfx(int id, float volume, float rate) {
-                if (GameView.this.game == null || GameView.this.game.sfxOn) audio.sfx(id, volume, rate);
+                if (game == null || game.sfxOn) audio.sfx(id, volume, rate);
             }
 
             @Override
             public void haptic(int strength) {
-                if (GameView.this.game != null && GameView.this.game.vibOn) haptics.play(strength);
+                if (game != null && game.vibOn) haptics.play(strength);
             }
 
             @Override
             public void loops(float ski, float rumble) {
-                boolean on = GameView.this.game != null && GameView.this.game.sfxOn;
+                boolean on = game != null && game.sfxOn;
                 audio.loops(on ? ski : 0, on ? rumble : 0);
             }
 
             @Override
             public void music(int level) {
-                audio.music(GameView.this.game != null && !GameView.this.game.musicOn ? 0 : level);
+                audio.music(game != null && !game.musicOn ? 0 : level);
             }
-        }, System.nanoTime());
-        if (game.musicOn) audio.music(1);
-        else audio.music(0);
+        }, System.nanoTime(), assets);
+        audio.music(game.musicOn ? 1 : 0);
+        resize(getRootWindowInsets());
+        last = 0;
+        schedule();
     }
 
     Game game() {
@@ -60,20 +84,21 @@ final class GameView extends View implements Choreographer.FrameCallback {
     }
 
     void stop() {
-        game.pause();
+        if (game != null) game.pause();
         running = false;
         scheduled = false;
         Choreographer.getInstance().removeFrameCallback(this);
     }
 
     boolean back() {
+        if (game == null) return false;
         boolean used = game.back();
         schedule();
         return used;
     }
 
     private void schedule() {
-        if (running && !scheduled) {
+        if (running && !scheduled && game != null) {
             scheduled = true;
             Choreographer.getInstance().postFrameCallback(this);
         }
@@ -112,6 +137,7 @@ final class GameView extends View implements Choreographer.FrameCallback {
     private void resize(WindowInsets insets) {
         if (getHeight() == 0) return;
         scale = getHeight() / 720f;
+        if (game == null) return;
         float l = 0, r = 0;
         DisplayCutout c = insets == null ? null : insets.getDisplayCutout();
         if (c != null) {
@@ -122,17 +148,48 @@ final class GameView extends View implements Choreographer.FrameCallback {
         invalidate();
     }
 
+    /** 帧间隔统计，暂停菜单里的「帧率」开关显示它 */
+    private void measure() {
+        long now = System.nanoTime();
+        if (lastDraw != 0 && now - lastDraw < 500_000_000L) {
+            float ms = (now - lastDraw) * 1e-6f;
+            worst = Math.max(worst, ms);
+            frames++;
+        }
+        lastDraw = now;
+        if (statSince == 0) statSince = now;
+        if (now - statSince >= 1_000_000_000L) {
+            game.fps = frames * 1e9f / (now - statSince);
+            game.worstMs = worst;
+            statSince = now;
+            frames = 0;
+            worst = 0;
+        }
+    }
+
     @Override
     protected void onDraw(Canvas canvas) {
+        if (game == null) {
+            canvas.drawColor(0xFFF3ECDF);
+            loading.setTextSize(getHeight() * 0.05f);
+            canvas.drawText("研墨中…", getWidth() / 2f, getHeight() / 2f, loading);
+            return;
+        }
+        measure();
         canvas.save();
         canvas.scale(scale, scale);
         gfx.begin(canvas);
         game.render(gfx);
         canvas.restore();
+        if (!logged) {
+            logged = true;
+            Log.i(TAG, "首帧已绘制"); // CI 的模拟器冒烟测试靠这一行确认画面起来了
+        }
     }
 
     @Override
     public boolean onTouchEvent(MotionEvent e) {
+        if (game == null) return true;
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 requestUnbufferedDispatch(e);

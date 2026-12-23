@@ -1,45 +1,75 @@
 package io.github.capsopasme.snowyhitch.app;
 
+import android.content.res.AssetManager;
+import android.graphics.Bitmap;
+import android.graphics.BitmapShader;
+import android.graphics.BlendMode;
+import android.graphics.BlendModeColorFilter;
 import android.graphics.Canvas;
-import android.graphics.LinearGradient;
-import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Path;
-import android.graphics.RadialGradient;
+import android.graphics.RectF;
+import android.graphics.RuntimeShader;
 import android.graphics.Shader;
 import android.graphics.Typeface;
 
+import java.nio.ByteBuffer;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
 import io.github.capsopasme.snowyhitch.game.Gfx;
+import io.github.capsopasme.snowyhitch.game.Shaders;
 import io.github.capsopasme.snowyhitch.game.Shape;
+import io.github.capsopasme.snowyhitch.game.Tex;
 
-/** Gfx 的 Canvas 实现。渐变按颜色缓存成单位大小，用局部矩阵拉伸，避免每帧新建。 */
+/**
+ * Gfx 的 Canvas 实现：墨稿是 ALPHA_8 位图按画笔颜色着色，彩色图用正片叠底上色，
+ * 天空、雪面、雪崩等用 AGSL（RuntimeShader）。
+ */
 final class CanvasGfx implements Gfx {
     private Canvas c;
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint shade = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
-    private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Matrix m = new Matrix();
+    private final Paint image = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+    private final Paint mesh = new Paint();
+    private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
+    private final Paint grain = new Paint();
+    private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
+    private final RectF dst = new RectF();
+    private final Typeface regular, bold;
 
-    private static <V> LinkedHashMap<Long, V> lru(int cap) {
-        return new LinkedHashMap<Long, V>(cap * 2, 0.75f, true) {
-            @Override
-            protected boolean removeEldestEntry(Map.Entry<Long, V> e) {
-                return size() > cap;
-            }
-        };
-    }
+    private final RuntimeShader[] effects = new RuntimeShader[Shaders.COUNT];
+    private final Tex[] effectNoise = new Tex[Shaders.COUNT];
+    private Tex grainTex;
+    private float[] meshXy = new float[0];
+    private int[] meshColors = new int[0];
 
-    private final LinkedHashMap<Long, LinearGradient> linear = lru(96);
-    private final LinkedHashMap<Long, RadialGradient> radial = lru(48);
+    private final LinkedHashMap<Integer, BlendModeColorFilter> filters =
+            new LinkedHashMap<Integer, BlendModeColorFilter>(128, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<Integer, BlendModeColorFilter> e) {
+                    return size() > 96;
+                }
+            };
 
-    CanvasGfx() {
+    CanvasGfx(AssetManager assets) {
         stroke.setStyle(Paint.Style.STROKE);
         stroke.setStrokeCap(Paint.Cap.ROUND);
         stroke.setStrokeJoin(Paint.Join.ROUND);
+        mesh.setColor(0xFFFFFFFF);
+        grain.setBlendMode(BlendMode.MULTIPLY);
+        regular = font(assets, "fonts/serif-regular.otf", Typeface.NORMAL);
+        bold = font(assets, "fonts/serif-bold.otf", Typeface.BOLD);
+        // 启动时就编译，写错了立刻暴露
+        for (int i = 0; i < Shaders.COUNT; i++) effects[i] = new RuntimeShader(Shaders.SRC[i]);
+    }
+
+    private static Typeface font(AssetManager assets, String path, int fallback) {
+        try {
+            return Typeface.createFromAsset(assets, path);
+        } catch (RuntimeException e) {
+            return Typeface.create(Typeface.SERIF, fallback);
+        }
     }
 
     void begin(Canvas canvas) {
@@ -72,47 +102,20 @@ final class CanvasGfx implements Gfx {
     }
 
     @Override
-    public void rect(float l, float t, float r, float b, int color) {
-        fill.setColor(color);
-        c.drawRect(l, t, r, b, fill);
-    }
-
-    private LinearGradient gradient(float y0, float y1, int c0, int c1) {
-        long key = ((long) c0 << 32) | (c1 & 0xFFFFFFFFL);
-        LinearGradient g = linear.get(key);
-        if (g == null) {
-            g = new LinearGradient(0, 0, 0, 1, c0, c1, Shader.TileMode.CLAMP);
-            linear.put(key, g);
-        }
-        m.setScale(1, Math.max(1, y1 - y0));
-        m.postTranslate(0, y0);
-        g.setLocalMatrix(m);
-        return g;
+    public void skew(float ky) {
+        c.skew(0, ky);
     }
 
     @Override
-    public void vGradient(float l, float t, float r, float b, int top, int bottom) {
-        shade.setShader(gradient(t, b, top, bottom));
-        shade.setAlpha(255);
-        c.drawRect(l, t, r, b, shade);
+    public void rect(float l, float t, float r, float b, int color) {
+        fill.setColor(color);
+        c.drawRect(l, t, r, b, fill);
     }
 
     @Override
     public void circle(float x, float y, float r, int color) {
         fill.setColor(color);
         c.drawCircle(x, y, r, fill);
-    }
-
-    @Override
-    public void oval(float l, float t, float r, float b, int color) {
-        fill.setColor(color);
-        c.drawOval(l, t, r, b, fill);
-    }
-
-    @Override
-    public void roundRect(float l, float t, float r, float b, float radius, int color) {
-        fill.setColor(color);
-        c.drawRoundRect(l, t, r, b, radius, radius, fill);
     }
 
     @Override
@@ -162,53 +165,115 @@ final class CanvasGfx implements Gfx {
     }
 
     @Override
-    public void fillGradient(Shape s, float y0, float y1, int c0, int c1) {
-        shade.setShader(gradient(y0, y1, c0, c1));
-        shade.setAlpha(255);
-        c.drawPath(path(s), shade);
-    }
-
-    @Override
     public void stroke(Shape s, float width, int color) {
         stroke.setColor(color);
         stroke.setStrokeWidth(width);
         c.drawPath(path(s), stroke);
     }
 
-    @Override
-    public void glow(float x, float y, float r, int color) {
-        if (r <= 0) return;
-        long key = color & 0xFFFFFF;
-        RadialGradient g = radial.get(key);
-        if (g == null) {
-            int solid = 0xFF000000 | (color & 0xFFFFFF);
-            g = new RadialGradient(0, 0, 1, solid, color & 0xFFFFFF, Shader.TileMode.CLAMP);
-            radial.put(key, g);
+    private static Bitmap bitmap(Tex t) {
+        Bitmap b = (Bitmap) t.cache;
+        if (b != null) return b;
+        if (t.alpha != null) {
+            b = Bitmap.createBitmap(t.w, t.h, Bitmap.Config.ALPHA_8);
+            int row = b.getRowBytes();
+            byte[] data = t.alpha;
+            if (row != t.w) {
+                data = new byte[row * t.h];
+                for (int y = 0; y < t.h; y++) System.arraycopy(t.alpha, y * t.w, data, y * row, t.w);
+            }
+            b.copyPixelsFromBuffer(ByteBuffer.wrap(data));
+        } else {
+            b = Bitmap.createBitmap(t.argb, t.w, t.h, Bitmap.Config.ARGB_8888);
         }
-        m.setScale(r, r);
-        m.postTranslate(x, y);
-        g.setLocalMatrix(m);
-        shade.setShader(g);
-        shade.setAlpha(color >>> 24);
-        c.drawCircle(x, y, r, shade);
-    }
-
-    private void font(float size, boolean bold) {
-        text.setTextSize(size);
-        text.setTypeface(bold ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+        b.setHasMipMap(true);
+        b.prepareToDraw();
+        t.cache = b;
+        return b;
     }
 
     @Override
-    public void text(String s, float x, float y, float size, int color, int align, boolean bold) {
-        font(size, bold);
+    public void tex(Tex t, float l, float top, float r, float b, int color) {
+        if (color >>> 24 == 0) return;
+        Bitmap bmp = bitmap(t);
+        if (t.alpha != null) {
+            image.setColorFilter(null);
+            image.setColor(color);
+        } else if ((color & 0xFFFFFF) == 0xFFFFFF) {
+            image.setColorFilter(null);
+            image.setColor(color);
+        } else {
+            BlendModeColorFilter f = filters.get(color);
+            if (f == null) {
+                f = new BlendModeColorFilter(color, BlendMode.MODULATE);
+                filters.put(color, f);
+            }
+            image.setColor(0xFFFFFFFF);
+            image.setColorFilter(f);
+        }
+        dst.set(l, top, r, b);
+        c.drawBitmap(bmp, null, dst, image);
+    }
+
+    @Override
+    public void strip(float[] xy, int[] colors, int n) {
+        if (n < 3) return;
+        // drawVertices 按坐标个数（n*2）检查两个数组的长度
+        int len = n * 2;
+        if (meshColors.length < len) {
+            meshColors = new int[len * 2];
+            meshXy = new float[len * 2];
+        }
+        System.arraycopy(xy, 0, meshXy, 0, len);
+        System.arraycopy(colors, 0, meshColors, 0, n);
+        c.drawVertices(Canvas.VertexMode.TRIANGLE_STRIP, len, meshXy, 0, null, 0, meshColors, 0,
+                null, 0, 0, mesh);
+    }
+
+    private static BitmapShader tiled(Tex t) {
+        BitmapShader s = new BitmapShader(bitmap(t), Shader.TileMode.REPEAT, Shader.TileMode.REPEAT);
+        s.setFilterMode(BitmapShader.FILTER_MODE_LINEAR);
+        return s;
+    }
+
+    @Override
+    public void effect(int shader, Shape clip, float l, float t, float r, float b, float[] u, Tex noise) {
+        RuntimeShader s = effects[shader];
+        if (effectNoise[shader] != noise) {
+            effectNoise[shader] = noise;
+            s.setInputShader("noise", tiled(noise));
+        }
+        s.setFloatUniform("u", u);
+        paint.setShader(s);
+        if (clip == null) c.drawRect(l, t, r, b, paint);
+        else c.drawPath(path(clip), paint);
+    }
+
+    @Override
+    public void grain(Tex paper, float w, float h) {
+        if (grainTex != paper) {
+            grainTex = paper;
+            grain.setShader(tiled(paper));
+        }
+        c.drawRect(0, 0, w, h, grain);
+    }
+
+    private void font(float size, boolean heavy) {
+        text.setTextSize(size);
+        text.setTypeface(heavy ? bold : regular);
+    }
+
+    @Override
+    public void text(String s, float x, float y, float size, int color, int align, boolean heavy) {
+        font(size, heavy);
         text.setColor(color);
         text.setTextAlign(align == CENTER ? Paint.Align.CENTER : align == RIGHT ? Paint.Align.RIGHT : Paint.Align.LEFT);
         c.drawText(s, x, y, text);
     }
 
     @Override
-    public float textWidth(String s, float size, boolean bold) {
-        font(size, bold);
+    public float textWidth(String s, float size, boolean heavy) {
+        font(size, heavy);
         return text.measureText(s);
     }
 }

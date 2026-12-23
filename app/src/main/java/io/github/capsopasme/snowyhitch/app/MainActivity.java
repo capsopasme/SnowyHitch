@@ -31,20 +31,12 @@ public final class MainActivity extends Activity {
         requestHighRefresh();
         hideBars();
 
-        if (Build.VERSION.SDK_INT >= 33) {
-            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
-                    OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::handleBack);
-        }
+        getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::handleBack);
     }
 
     private void handleBack() {
         if (!view.back()) finish();
-    }
-
-    @Override
-    @SuppressWarnings("deprecation")
-    public void onBackPressed() {
-        handleBack();
     }
 
     /** HyperOS 上光靠 preferredRefreshRate 不一定生效，这里同时指定显示模式并关掉省电降帧 */
@@ -83,7 +75,7 @@ public final class MainActivity extends Activity {
     public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
         if (focused) hideBars();
-        else view.game().pause();
+        else if (view.game() != null) view.game().pause();
     }
 
     @Override
@@ -98,7 +90,7 @@ public final class MainActivity extends Activity {
         view.stop();
         audio.pause();
         Game g = view.game();
-        g.world.missions.save();
+        if (g != null) g.world.missions.save();
         super.onPause();
     }
 

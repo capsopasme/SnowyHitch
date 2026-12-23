@@ -1,7 +1,8 @@
 # 雪地顺风车
 
 单指横屏滑雪跑酷：邮差下山送信，身后是雪崩，一路搭上各种“顺风车”。
-玩法属于《滑雪大冒险》一类，角色、坐骑、画面、音乐音效都是原创。原生 Java + Canvas，离线，只用震动权限。
+玩法属于《滑雪大冒险》一类，角色、坐骑、画面、音乐音效都是原创。水墨画面（代码里画的笔墨素材 + AGSL 着色器），极简扁平界面。
+原生 Java，离线，只用震动权限，需要安卓 13 及以上。
 
 ## 玩法
 
@@ -21,8 +22,8 @@
 
 ## 构建
 
-推送到 `main` 后 GitHub Actions 会跑逻辑测试、构建签名 APK。
-`version.txt` 里的版本还没发布过时，会自动创建对应的 Release。
+推送到 `main` 后 GitHub Actions 会跑逻辑测试、构建签名 APK，再装到模拟器上启动跑一遍。
+`version.txt` 里的版本还没发布过时，测试通过后会自动创建对应的 Release。
 
 签名用仓库 Secrets：`KEYSTORE_BASE64`、`KEYSTORE_PASSWORD`、`KEY_ALIAS`、`KEY_PASSWORD`。
 
@@ -31,7 +32,12 @@
 ## 目录
 
 - `app/src/main/java/.../game/`：游戏规则和绘制，纯 Java，不依赖安卓
+  - `Ink.java`、`ArtBake.java`、`Assets.java`：开局时用代码“研墨”画出全部贴图
+  - `Shaders.java`：天空、雪面、雪崩、墨晕等 AGSL 着色器
+  - `Rig.java`、`Camera.java`：角色动作与运镜
 - `app/src/main/java/.../app/`：安卓外壳（画布、声音、震动、存档）
+- `app/src/main/assets/fonts/`：思源宋体子集（OFL），文字改动后跑 `tools/fonts/subset.py`
 - `tools/sim/`：机制测试和机器人试玩，`java Sim 40`
-- `tools/desktop/`：用 Java2D 在电脑上渲染截图
+- `tools/preview/`：在电脑上用 Skia 重放绘图指令、渲染截图（同一份着色器）
+- `tools/ci/smoke.sh`：模拟器冒烟测试
 - `tools/audio/make_audio.py`：合成全部音乐音效

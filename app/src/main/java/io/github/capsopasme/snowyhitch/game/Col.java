@@ -17,4 +17,13 @@ public final class Col {
         int b = (x & 255) + Math.round(((y & 255) - (x & 255)) * t);
         return (a << 24) | (r << 16) | (g << 8) | b;
     }
+
+    /** 逐通道相乘（贴图着色用），透明度也相乘 */
+    public static int mul(int x, int y) {
+        int a = (x >>> 24) * (y >>> 24) / 255;
+        int r = ((x >> 16) & 255) * ((y >> 16) & 255) / 255;
+        int g = ((x >> 8) & 255) * ((y >> 8) & 255) / 255;
+        int b = (x & 255) * (y & 255) / 255;
+        return (a << 24) | (r << 16) | (g << 8) | b;
+    }
 }
