@@ -249,6 +249,7 @@ final class Aura {
         s[8] = breath;
         s[9] = front ? 1 : 0;
         s[10] = dark;
-        g.effect(Shaders.AURA, null, -OX * CELL, -OY * CELL, (W - OX) * CELL, (H - OY) * CELL, s, noise, tex);
+        // 前景那一遍只盖住腰部以下，矩形也只画到那里
+        g.effect(Shaders.AURA, null, -OX * CELL, front ? -70 : -OY * CELL, (W - OX) * CELL, (H - OY) * CELL, s, noise, tex);
     }
 }

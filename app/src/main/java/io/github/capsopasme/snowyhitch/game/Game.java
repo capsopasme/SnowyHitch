@@ -239,6 +239,7 @@ public final class Game implements World.Listener {
             return;
         }
         if (screen == PLAY && id == finger) {
+            move(id, x, y); // 甩得太快时系统可能一个移动事件都没送，抬手的位置也要算进去
             if (fired == 0) world.attack();
             finger = -1;
         }

@@ -261,6 +261,11 @@ public class Sim {
         g.move(1, 505, 340);
         check(g.world.p.slideT > 0, "下滑滑铲");
         g.up(1, 505, 340);
+        for (int i = 0; i < 120; i++) g.update(DT);
+        g.down(2, 500, 400);
+        g.up(2, 505, 300);
+        check(!g.world.p.grounded, "快速轻扫（没有移动事件）也算上滑");
+        for (int i = 0; i < 120; i++) g.update(DT);
         check(g.back() && g.screen == Game.PAUSE, "返回键暂停");
         for (int i = 0; i < 60; i++) g.update(DT);
         g.render(none);

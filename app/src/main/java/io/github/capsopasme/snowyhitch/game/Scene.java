@@ -1168,7 +1168,7 @@ final class Scene {
         }
         trailRibbon(g);
         float al = fade;
-        if (p.invuln > 0 && w.boost <= 0 && p.hurtT > 0.12f && !w.over) al *= 0.62f + 0.38f * (float) Math.sin(t * 24);
+        if (p.invuln > 0 && w.boost <= 0 && p.hurtT > 0.12f && !w.over) al *= 0.8f + 0.2f * (float) Math.sin(t * 24);
         if (al <= 0.01f && power < 0.02f) return;
 
         float hx = px, hy = py, k = HERO, deg = 0;
