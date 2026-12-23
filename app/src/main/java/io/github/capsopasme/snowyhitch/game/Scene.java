@@ -397,6 +397,9 @@ final class Scene {
         }
     }
 
+    private final double[] cliffX = new double[12];
+    private final float[] cliffH = new float[12], lifts = new float[OUT];
+
     private int vert(int v, float x, float y, int c) {
         xy[v * 2] = x;
         xy[v * 2 + 1] = y;
@@ -425,18 +428,36 @@ final class Scene {
         for (int i = 0; i < n; i++) s.line(X(ox[i]), Y(oy[i]));
         s.line(X(to), bottom).close();
         g.fill(s, fg(0xFFCBE5F6));
+        // 断崖两侧的地表高度差很多，深浅直接跟着地表走会在崖下切出一条直边：
+        // lift 是“刚掉下来还没缓过来”的高度，让明暗从崖上那一侧慢慢过渡下去
+        int cliffs = 0;
+        for (double at = from - 800, l; cliffs < cliffX.length && (l = w.ter.ledge(at, to)) >= 0; at = l + Terrain.DX) {
+            cliffX[cliffs] = l;
+            cliffH[cliffs++] = (float) (w.ter.y(l) - w.ter.y(l - 0.01));
+        }
+        for (int i = 0; i < n; i++) {
+            float lift = 0;
+            boolean upper = i + 1 < n && ox[i + 1] == ox[i];
+            for (int c = 0; c < cliffs; c++) {
+                double past = ox[i] - cliffX[c];
+                if (past > -0.001 && !(upper && past < 0.001)) lift += Math.max(0, cliffH[c] - (float) past * 0.5f);
+            }
+            lifts[i] = lift;
+        }
         int v = 0;
         for (int i = 0; i < n; i++) {
             float x = X(ox[i]), y = Y(oy[i]);
-            v = vert(v, x, y, fg(0xFFEFF8FF));
+            v = vert(v, x, y, Col.mix(fg(0xFFEFF8FF), fg(0xFFCBE5F6), Math.min(1, lifts[i] / 150)));
             v = vert(v, x, y + 150, fg(0xFFCBE5F6));
         }
         g.strip(xy, sc, v);
         v = 0;
         for (int i = 0; i < n; i++) {
             float x = X(ox[i]), y = Y(oy[i]);
-            v = vert(v, x, y + 190, Col.a(fg(0xFF8FB6DC), 0));
-            v = vert(v, x, y + 420, fg(0xFF8FB6DC));
+            float start = y - lifts[i] + 190, top = Math.max(y, start);
+            float deep = Math.min(1, (top - start) / 230);
+            v = vert(v, x, top, Col.a(fg(0xFF8FB6DC), deep));
+            v = vert(v, x, Math.max(top + 1, start + 230), fg(0xFF8FB6DC));
         }
         g.strip(xy, sc, v);
         gridPaper(g, from, to, n, bottom);
