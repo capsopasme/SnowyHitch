@@ -49,6 +49,78 @@ public class Sim {
         w.p.airJumps = kind == Player.HARE ? 2 : 0;
     }
 
+    /** 在弧线起点起跳，应该能吃到几乎整串铃铛；早一点晚一点也吃得到大半 */
+    static void arcs() {
+        int[] kinds = {Player.NONE, Player.YAK, Player.HARE, Player.WOK};
+        int[] offsets = {0, -30, 30};
+        int tested = 0;
+        for (int kind : kinds) {
+            for (int off : offsets) {
+                for (int seed = 1; seed <= 6; seed++) {
+                    int[] ev = new int[20];
+                    World w = new World(new Mem(), (e, a) -> ev[e]++);
+                    w.reset(seed * 77);
+                    w.start();
+                    if (kind != Player.NONE) ride(w, kind);
+                    // 往前滑到一段没有断崖和裂缝的坡上
+                    double x0 = 0;
+                    for (int i = 0; i < 120 * 60 && x0 == 0 && !w.over; i++) {
+                        w.ax = w.p.x - 1500;
+                        w.p.mountT = 99;
+                        w.step(1f / 120);
+                        w.clearArcs();
+                        w.ents.clear();
+                        if (i < 60 * seed || !w.p.grounded) continue;
+                        boolean clean = w.ter.ledge(w.p.x, w.p.x + 940) < 0;
+                        for (double x = w.p.x; clean && x < w.p.x + 940; x += 10) clean = !w.ter.gap(x);
+                        if (clean) x0 = w.p.x + 900;
+                    }
+                    if (x0 == 0) continue;
+                    tested++;
+                    w.clearArcs();
+                    w.ents.clear();
+                    int n = w.scatter(x0, true);
+                    if (n == 0) continue;
+                    boolean pressed = false;
+                    int before = w.bells;
+                    for (int i = 0; i < 600; i++) {
+                        if (!pressed && w.p.x >= x0 + off - w.p.speed / 240) {
+                            w.press();
+                            w.release();
+                            pressed = true;
+                        }
+                        w.step(1f / 120);
+                        w.ents.removeIf(e -> e.type != Entity.BELL);
+                        if (pressed && w.p.grounded) break;
+                    }
+                    int got = w.bells - before;
+                    check(got >= (off == 0 ? n - 2 : n / 2), "铃铛轨迹 坐骑" + kind + " 偏移" + off + " 吃到 " + got + "/" + n);
+                }
+            }
+        }
+        check(tested >= 60, "铃铛轨迹样本太少 " + tested);
+    }
+
+    /** 断崖：冲出去落到下面，不穿地、不摔 */
+    static void cliffs() {
+        Terrain t = new Terrain();
+        double y = 0;
+        for (int i = 0; i <= 50; i++, y += 2.7) t.push(y, false);
+        double top = y - 2.7;
+        t.drop(top + 2.7 + 200);
+        for (int i = 1; i <= 50; i++) t.push(top + 202.7 + i * 2.7, false);
+        double edge = t.ledge(0, 2000);
+        check(edge == 510, "断崖位置 " + edge);
+        check(Math.abs(t.y(edge - 0.01) - top) < 0.1 && Math.abs(t.y(edge) - (top + 202.7)) < 0.1, "断崖上下高度");
+        check(Math.abs(t.slope(edge - 3) - 0.27) < 0.01 && Math.abs(t.slope(edge + 3) - 0.27) < 0.01,
+                "断崖边坡度 " + t.slope(edge - 3) + " / " + t.slope(edge + 3));
+        double[] xs = new double[200], ys = new double[200];
+        int n = t.outline(400, 600, xs, ys);
+        int vertical = 0;
+        for (int i = 1; i < n; i++) if (xs[i] == xs[i - 1] && ys[i] - ys[i - 1] > 190) vertical++;
+        check(vertical == 1, "折线里应有一处立面 " + vertical);
+    }
+
     static void mechanics() {
         int[] ev = new int[20];
         World w = fresh(ev);
@@ -180,6 +252,9 @@ public class Sim {
             else check(!w.over && w.p.vy < -900, "坐骑把人弹上来");
         }
 
+        arcs();
+        cliffs();
+
         // 界面流转：开始 → 暂停 → 继续 → 被追上 → 结算 → 再来一次
         Mem store = new Mem();
         Game.Platform mute = new Game.Platform() {
@@ -191,7 +266,7 @@ public class Sim {
 
             public void music(int l) {}
         };
-        Game g = new Game(store, mute, 1, Assets.bake());
+        Game g = new Game(store, mute, 1, Assets.bake(name -> new io.github.capsopasme.snowyhitch.game.Tex(name, 1, 1)));
         g.resize(1600, 0, 0);
         for (int i = 0; i < 60; i++) g.update(1f / 120);
         g.down(800, 400);

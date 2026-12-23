@@ -31,6 +31,9 @@ public interface Gfx {
     /** 贴图。单通道贴图用 color 着色；彩色贴图与 color 相乘（白色即原样） */
     void tex(Tex t, float l, float top, float r, float b, int color);
 
+    /** 网格变形贴图：xy 是 (nx+1)*(ny+1) 个顶点，按行排列，对应贴图上的均匀网格 */
+    void mesh(Tex t, int nx, int ny, float[] xy, int color);
+
     /** 带顶点色的三角带，xy 依次为 x0,y0,x1,y1…，n 为顶点数 */
     void strip(float[] xy, int[] colors, int n);
 

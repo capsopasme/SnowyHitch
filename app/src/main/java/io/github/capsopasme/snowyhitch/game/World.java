@@ -6,6 +6,8 @@ import java.util.ArrayList;
 public final class World {
     public static final double G = 1500;
     public static final double UPM = Level.UNITS_PER_M;
+    /** 主角身体中心离脚底的高度，拾取判定和铃铛轨迹都以它为准 */
+    static final double CENTER = 44;
 
     public static final int E_JUMP = 0, E_LAND = 1, E_PERFECT = 2, E_FLIP = 3, E_BELL = 4, E_CRASH = 5,
             E_SMASH = 6, E_MOUNT = 7, E_DISMOUNT = 8, E_BOOST = 9, E_STOMP = 10, E_OVER = 11, E_SHIELD = 12,
@@ -24,6 +26,8 @@ public final class World {
     public final Fx fx = new Fx();
     private final Rng rng = new Rng(1);
     private final Level level;
+    private final ArrayList<double[]> arcs = new ArrayList<>();
+    private static final double ARC_AHEAD = 1900, BELL_GAP = 62;
     public final Missions missions;
     private Listener listener;
 
@@ -57,7 +61,7 @@ public final class World {
     public World(Store store, Listener l) {
         missions = new Missions(store);
         listener = l;
-        level = new Level(ter, ents, rng);
+        level = new Level(ter, ents, arcs, rng);
         reset(1);
     }
 
@@ -87,6 +91,10 @@ public final class World {
         holding = false;
         holdT = buffer = 0;
         overGap = false;
+        live.clear();
+        refit = 0;
+        arcEnd = 0;
+        placeArcs();
     }
 
     public void start() {
@@ -134,7 +142,7 @@ public final class World {
     }
 
     private void jump() {
-        double j = p.mount == Player.YAK ? 580 : p.mount == Player.HARE ? 770 : 670;
+        double j = jumpPower();
         if (p.grounded) {
             double th = Math.atan(surfaceSlope(p.x));
             p.vx = p.speed * Math.cos(th);
@@ -217,6 +225,8 @@ public final class World {
         }
 
         level.ensure(p.x + 6000);
+        placeArcs();
+        steerArcs(dt);
         interact(dt);
         stepAvalanche(dt);
         prune();
@@ -264,9 +274,20 @@ public final class World {
         return s;
     }
 
-    private double minSpeed() {
-        if (boost > 0) return 1380;
-        if (p.tumble > 0) return 330;
+    private double jumpPower() {
+        return p.mount == Player.YAK ? 580 : p.mount == Player.HARE ? 770 : 670;
+    }
+
+    private double gravityScale() {
+        return p.mount == Player.HARE ? 0.93 : p.mount == Player.YAK ? 1.06 : 1;
+    }
+
+    /** 顶点附近稍稍滞空，下落时更干脆 */
+    private static double apexScale(double vy) {
+        return Math.abs(vy) < 150 ? 0.72 : vy > 0 ? 1.07 : 1;
+    }
+
+    private double cruiseSpeed() {
         switch (p.mount) {
             case Player.YAK:
                 return 640;
@@ -279,21 +300,180 @@ public final class World {
         }
     }
 
+    private double minSpeed() {
+        if (boost > 0) return 1380;
+        return p.tumble > 0 ? 330 : cruiseSpeed();
+    }
+
     private double maxSpeed() {
         if (boost > 0) return 1650;
         return p.mount == Player.WOK ? 1700 : 1420;
     }
 
+    /** 贴地一小步后的速度（沿坡面） */
+    private double slide(double s, double th, double dt, double min, double max, boolean boosting) {
+        double k = p.mount == Player.WOK ? 1.9e-4 : 3.3e-4;
+        s += (G * Math.sin(th) * 0.62 - k * s * s) * dt;
+        if (p.slowT > 0) s += (p.slowTo - s) * (1 - Math.exp(-11 * dt)); // 摔倒：急促但连续地掉速
+        else if (s < min) s = Math.min(min, s + (boosting ? 1700 : 420) * dt);
+        if (s > max) s -= (s - max) * Math.min(1, 2.5 * dt); // 冲刺结束后慢慢收回来
+        return s;
+    }
+
+    // ---------------------------------------------------------------- 铃铛轨迹
+
+    /** 一串沿跳跃轨迹排列的铃铛。起点之前会跟着当前速度、坐骑微调，一旦起跳就定住 */
+    private static final class Arc {
+        double x0;
+        boolean jump;
+        Entity[] bells;
+        double[] tx, ty;
+    }
+
+    private final ArrayList<Arc> live = new ArrayList<>();
+    private static final int PATH = 480;
+    private final double[] pathX = new double[PATH], pathY = new double[PATH], pathD = new double[PATH];
+    private float refit;
+    private double arcEnd;
+
+    private void placeArcs() {
+        while (!arcs.isEmpty() && arcs.get(0)[0] - p.x < ARC_AHEAD) {
+            double[] a = arcs.remove(0);
+            // 上一串还没走完就不叠新的，免得两条线缠在一起
+            if (a[0] > p.x + 120 && a[0] > arcEnd + 60 && p.mount != Player.KITE) scatter(a[0], a[1] > 0);
+        }
+    }
+
+    private void steerArcs(float dt) {
+        refit -= dt;
+        boolean due = refit <= 0;
+        if (due) refit = 0.08f;
+        double ease = 1 - Math.exp(-9 * dt);
+        for (int i = live.size() - 1; i >= 0; i--) {
+            Arc a = live.get(i);
+            if (p.x >= a.x0 - 16 || p.mount == Player.KITE) {
+                live.remove(i);
+                continue;
+            }
+            // 正在被磁石吸的弧线别再拽回去
+            if ((magnet > 0 || boost > 0) && a.x0 - p.x < 420) continue;
+            if (due) {
+                int n = path(a.x0, a.jump);
+                layout(a, n);
+            }
+            for (int k = 0; k < a.bells.length; k++) {
+                Entity e = a.bells[k];
+                if (e.dead) continue;
+                e.x += (a.tx[k] - e.x) * ease;
+                e.y += (a.ty[k] - e.y) * ease;
+            }
+        }
+    }
+
+    /**
+     * 按主角此刻的状态推算滑到 x0 时的速度，再从那里起跳（或直接冲出断崖），把身体中心走过的路线
+     * 记进 pathX/pathY。和实际运动用的是同一套公式。返回点数。
+     */
+    private int path(double x0, boolean jump) {
+        double dt = 1.0 / 120;
+        double x = p.x, s = p.grounded ? Math.max(p.speed, cruiseSpeed() * 0.85) : Math.max(p.vx, cruiseSpeed());
+        double left = boost;
+        double takeoff = jump ? x0 : x0 - 2;
+        for (int i = 0; i < 960 && x < takeoff; i++) {
+            double th = Math.atan(ter.slope(x));
+            boolean b = left > 0;
+            s = slide(s, th, dt, b ? 1380 : cruiseSpeed(), b ? 1650 : p.mount == Player.WOK ? 1700 : 1420, b);
+            x += s * Math.cos(th) * dt;
+            left -= dt;
+        }
+        x = takeoff;
+        double th = Math.atan(ter.slope(x));
+        double y = ter.y(x), vx = s * Math.cos(th), vy = s * Math.sin(th);
+        if (jump) vy = Math.min(vy, 150) - jumpPower();
+        pathX[0] = x;
+        pathY[0] = y - CENTER;
+        pathD[0] = 0;
+        int n = 1;
+        while (n < PATH) {
+            vy = Math.min(vy + G * gravityScale() * apexScale(vy) * dt, 2100);
+            if (left > 0) vx = approach(vx, 1400, 1100 * dt);
+            else if (vx < 420) vx = approach(vx, 420, 400 * dt);
+            left -= dt;
+            x += vx * dt;
+            y += vy * dt;
+            if (!ter.gap(x) && y >= ter.y(x)) break;
+            if (vy > 0 && onRoof(x, y)) break;
+            pathX[n] = x;
+            pathY[n] = y - CENTER;
+            pathD[n] = pathD[n - 1] + Math.hypot(x - pathX[n - 1], pathY[n] - pathY[n - 1]);
+            n++;
+        }
+        return n;
+    }
+
+    /** 把一串铃铛均匀铺到当前路线上 */
+    private void layout(Arc a, int n) {
+        int count = a.bells.length;
+        double total = pathD[n - 1];
+        double start = Math.min(a.jump ? 34 : BELL_GAP, total);
+        double gap = Math.max(0, Math.min(BELL_GAP * 1.35, (total - 30 - start) / (count - 1)));
+        int j = 1;
+        for (int k = 0; k < count; k++) {
+            double d = Math.min(total, start + k * gap);
+            while (j < n - 1 && pathD[j] < d) j++;
+            int i = Math.max(0, j - 1);
+            double span = pathD[j] - pathD[i];
+            double q = span < 1e-6 ? 0 : Math.max(0, Math.min(1, (d - pathD[i]) / span));
+            a.tx[k] = pathX[i] + (pathX[j] - pathX[i]) * q;
+            a.ty[k] = pathY[i] + (pathY[j] - pathY[i]) * q;
+        }
+    }
+
+    /** 沿起跳点 x0 的轨迹撒一串铃铛，返回个数。照着第一个铃铛起跳就能一路吃下去 */
+    public int scatter(double x0, boolean jump) {
+        int n = path(x0, jump);
+        double total = pathD[n - 1];
+        int count = (int) ((total - 30 - (jump ? 34 : BELL_GAP)) / BELL_GAP) + 1;
+        if (total < 260 || count < 4) return 0;
+        Arc a = new Arc();
+        a.x0 = x0;
+        a.jump = jump;
+        a.bells = new Entity[Math.min(13, count)];
+        a.tx = new double[a.bells.length];
+        a.ty = new double[a.bells.length];
+        layout(a, n);
+        for (int k = 0; k < a.bells.length; k++) {
+            Entity e = new Entity(Entity.BELL, a.tx[k], a.ty[k]);
+            e.r = 14;
+            e.seed = (float) (x0 * 0.013 + k * 0.5);
+            a.bells[k] = e;
+            ents.add(e);
+        }
+        live.add(a);
+        arcEnd = pathX[n - 1];
+        return a.bells.length;
+    }
+
+    /** 清掉所有还没走到的弧线（摆场景、写测试用） */
+    public void clearArcs() {
+        arcs.clear();
+        live.clear();
+        arcEnd = 0;
+    }
+
+    private boolean onRoof(double x, double y) {
+        for (int i = 0; i < ents.size(); i++) {
+            Entity c = ents.get(i);
+            if (c.type == Entity.CABIN && !c.dead && x >= c.x && x <= c.x2 && y >= ter.y(x) - c.roofHeight(x)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private void stepGround(float dt) {
         double th = Math.atan(surfaceSlope(p.x));
-        double k = p.mount == Player.WOK ? 1.9e-4 : 3.3e-4;
-        double s = p.speed;
-        s += (G * Math.sin(th) * 0.62 - k * s * s) * dt;
-        double min = minSpeed();
-        if (p.slowT > 0) s += (p.slowTo - s) * (1 - Math.exp(-11 * dt)); // 摔倒：急促但连续地掉速
-        else if (s < min) s = Math.min(min, s + (boost > 0 ? 1700 : 420) * dt);
-        double max = maxSpeed();
-        if (s > max) s -= (s - max) * Math.min(1, 2.5 * dt); // 冲刺结束后慢慢收回来
+        double s = slide(p.speed, th, dt, minSpeed(), maxSpeed(), boost > 0);
         p.speed = s;
         double nx = p.x + s * Math.cos(th) * dt;
         double vy = s * Math.sin(th);
@@ -372,10 +552,8 @@ public final class World {
         double px = p.x, py = p.y;
         p.airTime += dt;
         p.sinceGround += dt;
-        double gk = p.mount == Player.HARE ? 0.93 : p.mount == Player.YAK ? 1.06 : 1;
-        // 顶点附近稍稍滞空，下落时更干脆
-        double apex = p.stomping ? 1 : Math.abs(p.vy) < 150 ? 0.72 : p.vy > 0 ? 1.07 : 1;
-        p.vy += G * gk * apex * dt;
+        double apex = p.stomping ? 1 : apexScale(p.vy);
+        p.vy += G * gravityScale() * apex * dt;
         if (p.stomping) p.vy += 4200 * dt;
         p.vy = Math.min(p.vy, 2100);
         if (p.slowT > 0) p.vx += (p.slowTo - p.vx) * (1 - Math.exp(-11 * dt));
@@ -609,8 +787,8 @@ public final class World {
         bellChain = 0;
         p.stomping = false;
         shake = 1;
-        fx.burst(Fx.PUFF, p.x, p.y - 20, 12, 260, 80, 0.7f, 10, 0xFFFFFFFF, (float) p.vx * 0.5f);
-        fx.burst(Fx.STAR, p.x, p.y - 60, 5, 180, 100, 0.8f, 6, 0xFFC63A2B, (float) p.vx);
+        fx.burst(Fx.PUFF, p.x, p.y - 10, 7, 260, 80, 0.55f, 8, 0xFFFFFFFF, (float) p.vx * 0.4f);
+        fx.burst(Fx.STAR, p.x, p.y - 70, 3, 180, 100, 0.8f, 5, 0xFFFFD34D, (float) p.vx);
         emit(E_CRASH, 0);
     }
 
@@ -714,7 +892,7 @@ public final class World {
     }
 
     private void interact(float dt) {
-        double cx = p.x, cy = p.y - (p.mount == Player.KITE ? 10 : 34);
+        double cx = p.x, cy = p.y - (p.mount == Player.KITE ? 10 : CENTER);
         double half = p.mount == Player.YAK ? 46 : p.mount == Player.WOK ? 40 : p.mount == Player.HARE ? 34 : 16;
         double prevX = p.x - p.vx * dt;
         for (int i = 0; i < ents.size(); i++) {
@@ -750,7 +928,7 @@ public final class World {
                         e.x -= dx / d * step;
                         e.y -= dy / d * step;
                     }
-                    double reach = 34 + half * 0.6;
+                    double reach = 46 + half * 0.6;
                     if (dx * dx + dy * dy * 0.7 < reach * reach) {
                         e.dead = true;
                         bells++;

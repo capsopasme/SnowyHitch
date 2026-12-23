@@ -57,9 +57,9 @@ public final class Fx {
     /** 滑行时身后扬起的雪 */
     void spray(double px, double py, double speed) {
         float k = (float) Math.min(1, speed / 1100);
-        add(SNOW, px - rng.range(10, 30), py - rng.range(0, 5),
+        add(SNOW, px - rng.range(30, 52), py - rng.range(0, 5),
                 (float) speed * rng.range(0.25f, 0.55f), -rng.range(30, 210) * (0.4f + k),
-                rng.range(0.2f, 0.48f), rng.range(2.5f, 6.5f), 0xFFFFFFFF);
+                rng.range(0.2f, 0.45f), rng.range(2f, 5f), 0xFFFFFFFF);
     }
 
     void label(String s, int color, float size) {

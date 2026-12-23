@@ -109,7 +109,7 @@ public class Shots {
         if (args.length > 1) only = args[1];
         DataOutputStream out = new DataOutputStream(new BufferedOutputStream(new FileOutputStream(args[0])));
         out.writeInt((int) W);
-        assets = Assets.bake();
+        assets = Assets.bake(name -> new io.github.capsopasme.snowyhitch.game.Tex(name, 1, 1));
         gfx = new RecordGfx(out);
 
         Run a = new Run(7);
@@ -118,7 +118,10 @@ public class Shots {
         a.start();
         a.frames(120 * 6, true);
         a.shot("02-play");
+        a.w.p.mount = Player.NONE;
         a.settle();
+        a.clear(60);
+        a.shot("02b-ride");
         a.w.press();
         a.clear(30);
         a.shot("03a-jump");
@@ -130,6 +133,7 @@ public class Shots {
 
         Run c = new Run(11).start();
         c.frames(120 * 5, true);
+        c.w.p.mount = Player.NONE;
         c.settle();
         c.add(Entity.ROCK, 46, 28);
         for (int i = 0; i < 200 && c.w.p.tumble <= 0; i++) c.game.update(1f / 120);
@@ -203,8 +207,11 @@ public class Shots {
         q.frames(120 * 6, true);
         q.meters(120);
         q.settle();
-        q.w.ax = q.w.p.x - 330;
-        q.frames(40, false);
+        q.w.p.mount = Player.NONE;
+        for (int i = 0; i < 150; i++) {
+            q.w.ax = q.w.p.x - 230;
+            q.frames(1, false);
+        }
         q.shot("10-avalanche");
         q.game.pause();
         q.frames(60, false);
@@ -234,6 +241,31 @@ public class Shots {
         }
         n.game.update(1f / 120);
         n.shot("13-night");
+
+        // 开局第一道铃铛弧线，照着它起跳
+        Run g1 = new Run(4).start();
+        g1.until(() -> g1.w.p.x > 930, 120 * 20);
+        g1.w.release();
+        g1.shot("14a-arc");
+        g1.until(() -> g1.w.p.x > 1148, 120 * 5);
+        g1.w.press();
+        g1.game.update(1f / 120);
+        g1.w.release();
+        for (int i = 0; i < 70; i++) g1.game.update(1f / 120);
+        g1.shot("14b-arc");
+
+        // 深崖
+        Run d = new Run(23).start();
+        d.meters(400);
+        if (d.until(() -> {
+            double near = d.w.ter.ledge(d.w.p.x + 260, d.w.p.x + 340);
+            return near > 0 && d.w.ter.y(near) - d.w.ter.y(near - 0.01) > 150;
+        }, 120 * 200)) {
+            d.shot("15a-cliff");
+            double lip = d.w.ter.ledge(d.w.p.x, d.w.p.x + 500);
+            d.until(() -> d.w.p.x > lip + 160, 120 * 5);
+            d.shot("15b-drop");
+        }
 
         out.close();
     }

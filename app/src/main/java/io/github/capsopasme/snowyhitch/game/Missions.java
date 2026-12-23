@@ -1,7 +1,7 @@
 package io.github.capsopasme.snowyhitch.game;
 
 /**
- * 同时进行 3 个任务；每完成 3 个升一级，得分倍率 +1，并解锁新的围巾颜色。
+ * 同时进行 3 个任务；每完成 3 个升一级，得分倍率 +1，并解锁新的魂火颜色。
  * 任务按顺序发放，做完一轮后目标值加码。
  */
 public final class Missions {

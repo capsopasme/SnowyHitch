@@ -8,6 +8,7 @@ import numpy as np
 import skia
 
 FONT_DIR = "/usr/share/fonts/opentype/noto/"
+ART_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../app/src/main/assets/art")
 
 
 def load_face(bold):
@@ -191,6 +192,27 @@ def main():
                 rgba = np.ascontiguousarray(a[..., [1, 2, 3, 0]])
                 img = skia.Image.fromarray(rgba, colorType=skia.kRGBA_8888_ColorType, alphaType=skia.kUnpremul_AlphaType)
             images[tid] = (img.withDefaultMipmaps(), mono)
+        elif op == 20:
+            tid = r.i32()
+            img = skia.Image.open(os.path.join(ART_DIR, r.text() + ".webp"))
+            images[tid] = (img.withDefaultMipmaps(), 0)
+        elif op == 21:
+            tid, nx, ny = r.i32(), r.i32(), r.i32()
+            xy = r.floats((nx + 1) * (ny + 1) * 2).reshape(ny + 1, nx + 1, 2)
+            c = r.color()
+            img = images[tid][0]
+            pos, tex = [], []
+            for j in range(ny):
+                for i in range(nx):
+                    for di, dj in ((0, 0), (1, 0), (0, 1), (1, 0), (1, 1), (0, 1)):
+                        pos.append(skia.Point(float(xy[j + dj, i + di, 0]), float(xy[j + dj, i + di, 1])))
+                        tex.append(skia.Point(img.width() * (i + di) / nx, img.height() * (j + dj) / ny))
+            v = skia.Vertices(skia.Vertices.VertexMode.kTriangles_VertexMode, pos, tex)
+            p = skia.Paint(AntiAlias=True, Shader=img.makeShader(skia.TileMode.kClamp, skia.TileMode.kClamp, linear))
+            p.setAlphaf((c >> 24) / 255.0)
+            if c & 0xFFFFFF != 0xFFFFFF:
+                p.setColorFilter(skia.ColorFilters.Blend(c | 0xFF000000, skia.BlendMode.kModulate))
+            canvas.drawVertices(v, p)
         elif op == 19:
             sid = r.u8()
             effects[sid] = skia.RuntimeEffect.MakeForShader(r.text())

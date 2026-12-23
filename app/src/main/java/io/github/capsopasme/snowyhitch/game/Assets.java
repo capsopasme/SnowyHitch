@@ -6,15 +6,23 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-/** 开局把所有水墨素材画好存成贴图，游戏中只做平移、旋转和着色。 */
+/**
+ * 开局准备素材：背景的水墨笔触在这里画出来；前景涂鸦素材和主角是 assets/art/ 里的图片，
+ * 由平台端按名字解码（坐标框见 {@link ArtTable}）。
+ */
 public final class Assets {
     static final int MTN_W = 2048;
+
+    /** 读取 assets/art/name.webp。电脑上的逻辑测试可以只返回占位贴图 */
+    public interface Loader {
+        Tex load(String name);
+    }
 
     Tex noise, paper;
     Tex mtnFar, mtnMid, mtnNear;
 
-    // 邮差
-    Sprite torso, head, hat, upperArm, foreArm, thigh, shin, satchel, ski, letter;
+    // 主角的各个姿势与对应的光晕
+    final Sprite[] hero = new Sprite[HERO.length], heroGlow = new Sprite[HERO.length];
     // 坐骑
     Sprite yakBody, yakHead, yakLeg, yakTail;
     Sprite hareBody, hareHead, hareEar, hareFore, hareHind, hareTail;
@@ -22,14 +30,71 @@ public final class Assets {
     Sprite kite;
     // 景物与道具
     final Sprite[] pines = new Sprite[4], rocks = new Sprite[3], snowmen = new Sprite[3];
-    Sprite stump, cabin, door, window, lantern, bell, magnet, jade, bowl;
-    // 墨迹特效（单通道，绘制时着色）
-    final Sprite[] splats = new Sprite[4], curls = new Sprite[2];
-    Sprite puff, fleck, enso, swoosh, glow;
+    Sprite stump, cabin, door, window, lantern, bell, magnet, amulet, bowl;
+    // 特效
+    final Sprite[] splats = new Sprite[4], stars = new Sprite[2];
+    Sprite puff, fleck, ring, swoosh, glow;
+
+    static final String[] HERO = {"h_idle", "h_glide", "h_jump", "h_apex", "h_fall", "h_tuck", "h_leap", "h_land",
+            "h_down", "h_crawl", "h_rise", "h_title"};
+    static final int IDLE = 0, GLIDE = 1, JUMP = 2, APEX = 3, FALL = 4, TUCK = 5, LEAP = 6, LAND = 7, DOWN = 8,
+            CRAWL = 9, RISE = 10, TITLE = 11;
 
     private Assets() {}
 
-    public static Assets bake() {
+    private static Sprite art(Loader loader, String name) {
+        for (int i = 0; i < ArtTable.NAMES.length; i++) {
+            if (ArtTable.NAMES[i].equals(name)) {
+                float[] b = ArtTable.BOX;
+                return new Sprite(loader.load(name), b[i * 4], b[i * 4 + 1], b[i * 4 + 2], b[i * 4 + 3]);
+            }
+        }
+        throw new IllegalArgumentException("素材表里没有 " + name);
+    }
+
+    private static void sprites(Assets a, Loader l) {
+        for (int i = 0; i < HERO.length; i++) {
+            a.hero[i] = art(l, HERO[i]);
+            a.heroGlow[i] = art(l, HERO[i] + "_g");
+        }
+        for (int i = 0; i < 4; i++) {
+            a.pines[i] = art(l, "pine" + i);
+            a.splats[i] = art(l, "splat" + i);
+        }
+        for (int i = 0; i < 3; i++) {
+            a.rocks[i] = art(l, "rock" + i);
+            a.snowmen[i] = art(l, "snowman" + i);
+        }
+        for (int i = 0; i < 2; i++) a.stars[i] = art(l, "star" + i);
+        a.stump = art(l, "stump");
+        a.cabin = art(l, "cabin");
+        a.door = art(l, "door");
+        a.window = art(l, "window");
+        a.lantern = art(l, "lantern");
+        a.bell = art(l, "bell");
+        a.magnet = art(l, "magnet");
+        a.amulet = art(l, "amulet");
+        a.bowl = art(l, "bowl");
+        a.yakBody = art(l, "yakBody");
+        a.yakHead = art(l, "yakHead");
+        a.yakLeg = art(l, "yakLeg");
+        a.yakTail = art(l, "yakTail");
+        a.hareBody = art(l, "hareBody");
+        a.hareHead = art(l, "hareHead");
+        a.hareEar = art(l, "hareEar");
+        a.hareFore = art(l, "hareFore");
+        a.hareHind = art(l, "hareHind");
+        a.hareTail = art(l, "hareTail");
+        a.wokBack = art(l, "wokBack");
+        a.wokFront = art(l, "wokFront");
+        a.tassel = art(l, "tassel");
+        a.kite = art(l, "kite");
+        a.puff = art(l, "puff");
+        a.fleck = art(l, "fleck");
+        a.ring = art(l, "ring");
+    }
+
+    public static Assets bake(Loader loader) {
         Assets a = new Assets();
         List<Callable<Object>> jobs = new ArrayList<>();
         add(jobs, () -> a.noise = noiseTex());
@@ -38,7 +103,7 @@ public final class Assets {
         add(jobs, () -> a.mtnMid = mountains(330, 40, 190, 7, 0.86f, false, 57));
         add(jobs, () -> a.mtnNear = mountains(260, 70, 120, 6, 0.95f, true, 131));
         add(jobs, () -> effects(a));
-        for (Runnable r : ArtBake.jobs(a)) add(jobs, r);
+        add(jobs, () -> sprites(a, loader));
         int threads = Math.max(2, Math.min(8, Runtime.getRuntime().availableProcessors()));
         ExecutorService pool = Executors.newFixedThreadPool(threads);
         try {
@@ -206,56 +271,10 @@ public final class Assets {
     }
 
     private static void effects(Assets a) {
-        for (int k = 0; k < a.splats.length; k++) {
-            Ink ink = new Ink(-64, -64, 64, 64, 1.6f);
-            Rng rng = new Rng(500 + k);
-            ink.blob(0, 0, 20, 17, 0, 0.9f, 6, k);
-            ink.blob(rng.range(-8, 8), rng.range(-8, 8), 13, 13, 0, 0.6f, 5, k + 40);
-            for (int i = 0; i < 22; i++) {
-                double an = rng.range(0, 6.283f);
-                float r0 = rng.range(12, 22), r1 = r0 + rng.range(8, 36);
-                float c = (float) Math.cos(an), s = (float) Math.sin(an);
-                if (rng.chance(0.55f)) {
-                    ink.stroke(new float[]{c * r0, s * r0, c * r1, s * r1}, rng.range(3, 8), 2.4f, 0.4f, 0, 0.85f, 0.25f, i);
-                }
-                float dot = rng.range(0.8f, 3.6f);
-                ink.blob(c * (r1 + rng.range(0, 9)), s * (r1 + rng.range(0, 9)), dot, dot, 0, rng.range(0.6f, 1), 1.2f, i);
-            }
-            a.splats[k] = ink.monoSprite();
-        }
-        Ink puff = new Ink(-40, -40, 40, 40, 1.6f);
-        puff.wash(Ink.ellipse(0, 0, 24, 21, 0), 0, 0.62f, 0.62f, 0.55f, 0.5f, 7, 9);
-        puff.wash(Ink.ellipse(-9, 7, 17, 14, 0), 0, 0.45f, 0.45f, 0.2f, 0.4f, 6, 10);
-        puff.wash(Ink.ellipse(11, -5, 15, 14, 0), 0, 0.45f, 0.45f, 0.2f, 0.4f, 6, 11);
-        a.puff = puff.monoSprite();
-        Ink fleck = new Ink(-10, -10, 10, 10, 3f);
-        fleck.blob(0, 0, 6, 5, 0, 1, 2.6f, 4);
-        a.fleck = fleck.monoSprite();
-        Ink enso = new Ink(-72, -72, 72, 72, 1.8f);
-        float[] ring = new float[90];
-        for (int i = 0; i < 45; i++) {
-            double an = -1.2 + i / 44.0 * 5.9;
-            ring[i * 2] = (float) Math.cos(an) * 60;
-            ring[i * 2 + 1] = (float) Math.sin(an) * 60;
-        }
-        enso.stroke(ring, 12, 8, 2, 0, 0.95f, 0.75f, 21);
-        a.enso = enso.monoSprite();
         Ink sw = new Ink(-48, -24, 48, 24, 2.2f);
         sw.stroke(Ink.quad(-40, 10, 0, 16, 40, -12), 1, 10, 1, 0, 0.9f, 0.6f, 5);
         sw.stroke(Ink.quad(-30, 2, 4, 4, 30, -16), 0.5f, 4, 0.5f, 0, 0.6f, 0.6f, 6);
         a.swoosh = sw.monoSprite();
-        for (int k = 0; k < 2; k++) {
-            Ink curl = new Ink(-48, -48, 48, 48, 1.8f);
-            float[] sp = new float[80];
-            for (int i = 0; i < 40; i++) {
-                double an = (k == 0 ? 1 : -1) * i / 39.0 * 9.2 + 2.2;
-                float r = 38 - i * 0.82f;
-                sp[i * 2] = (float) Math.cos(an) * r;
-                sp[i * 2 + 1] = (float) Math.sin(an) * r * 0.82f;
-            }
-            curl.stroke(sp, 1, 8, 3.5f, 0, 0.9f, 0.3f, 31 + k);
-            a.curls[k] = curl.monoSprite();
-        }
         Ink glow = new Ink(-32, -32, 32, 32, 1f);
         for (int i = 0; i < 16; i++) glow.wash(Ink.ellipse(0, 0, 31 - i * 1.8f, 31 - i * 1.8f, 0), 0, 0.085f, 0, 0, 0, i);
         a.glow = glow.monoSprite();

@@ -1,6 +1,9 @@
 package io.github.capsopasme.snowyhitch.app;
 
 import android.content.Context;
+import android.content.res.AssetManager;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.os.SystemClock;
@@ -11,8 +14,13 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowInsets;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
+
 import io.github.capsopasme.snowyhitch.game.Assets;
 import io.github.capsopasme.snowyhitch.game.Game;
+import io.github.capsopasme.snowyhitch.game.Tex;
 
 /**
  * 画面与主循环：每个垂直同步推进一次逻辑并重画；暂停页静止后停止调度。
@@ -37,11 +45,27 @@ final class GameView extends View implements Choreographer.FrameCallback {
         loading.setTextAlign(Paint.Align.CENTER);
         Haptics haptics = new Haptics(ctx);
         long start = SystemClock.uptimeMillis();
+        AssetManager app = ctx.getAssets();
         new Thread(() -> {
-            Assets assets = Assets.bake();
+            Assets assets = Assets.bake(name -> load(app, name));
             Log.i(TAG, "素材生成用时 " + (SystemClock.uptimeMillis() - start) + " ms");
             post(() -> ready(prefs, audio, haptics, assets));
         }, "ink").start();
+    }
+
+    /** 解码 assets/art/ 里的一张贴图 */
+    private static Tex load(AssetManager assets, String name) {
+        try (InputStream in = assets.open("art/" + name + ".webp")) {
+            Bitmap b = BitmapFactory.decodeStream(in);
+            if (b == null) throw new IllegalStateException("贴图解码失败: " + name);
+            b.setHasMipMap(true);
+            b.prepareToDraw();
+            Tex t = new Tex(name, b.getWidth(), b.getHeight());
+            t.cache = b;
+            return t;
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
     }
 
     private void ready(Prefs prefs, Audio audio, Haptics haptics, Assets assets) {

@@ -192,27 +192,36 @@ final class CanvasGfx implements Gfx {
         return b;
     }
 
+    private void tint(Tex t, int color) {
+        if (t.alpha != null || (color & 0xFFFFFF) == 0xFFFFFF) {
+            image.setColorFilter(null);
+            image.setColor(color);
+            return;
+        }
+        BlendModeColorFilter f = filters.get(color);
+        if (f == null) {
+            f = new BlendModeColorFilter(color, BlendMode.MODULATE);
+            filters.put(color, f);
+        }
+        image.setColor(0xFFFFFFFF);
+        image.setColorFilter(f);
+    }
+
     @Override
     public void tex(Tex t, float l, float top, float r, float b, int color) {
         if (color >>> 24 == 0) return;
         Bitmap bmp = bitmap(t);
-        if (t.alpha != null) {
-            image.setColorFilter(null);
-            image.setColor(color);
-        } else if ((color & 0xFFFFFF) == 0xFFFFFF) {
-            image.setColorFilter(null);
-            image.setColor(color);
-        } else {
-            BlendModeColorFilter f = filters.get(color);
-            if (f == null) {
-                f = new BlendModeColorFilter(color, BlendMode.MODULATE);
-                filters.put(color, f);
-            }
-            image.setColor(0xFFFFFFFF);
-            image.setColorFilter(f);
-        }
+        tint(t, color);
         dst.set(l, top, r, b);
         c.drawBitmap(bmp, null, dst, image);
+    }
+
+    @Override
+    public void mesh(Tex t, int nx, int ny, float[] xy, int color) {
+        if (color >>> 24 == 0) return;
+        Bitmap bmp = bitmap(t);
+        tint(t, color);
+        c.drawBitmapMesh(bmp, nx, ny, xy, 0, null, 0, image);
     }
 
     @Override

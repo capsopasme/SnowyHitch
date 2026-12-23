@@ -22,12 +22,12 @@ public final class Game implements World.Listener {
     }
 
     private static final int B_NONE = 0, B_PAUSE = 1, B_RESUME = 2, B_RESTART = 3, B_HOME = 4, B_MUSIC = 5,
-            B_SFX = 6, B_VIB = 7, B_SCARF = 8, B_FPS = 9;
+            B_SFX = 6, B_VIB = 7, B_SOUL = 8, B_FPS = 9;
 
-    // 围巾用的几种颜料：朱砂、石青、藤黄、紫、靛蓝、月白、墨、胭脂
-    private static final int[] SCARF = {0xFFC63A2B, 0xFF2E7A8C, 0xFFD9A036, 0xFF6B4F9E, 0xFF2F5599, 0xFFF4F1E8,
-            0xFF2A2B33, 0xFFC9506A};
-    private static final int[] SCARF_LEVEL = {0, 1, 2, 3, 4, 5, 7, 9};
+    // 魂火的颜色（披风光晕、拖尾和摔倒时迸出的星）：幽紫、月蓝、翠火、赤焰、金焰、绯樱、霜白、墨
+    private static final int[] SOUL = {0xFF8E4BFF, 0xFF4B8CFF, 0xFF2FD6B0, 0xFFFF4A4A, 0xFFFFB52E, 0xFFFF6FB0,
+            0xFFCFE8FF, 0xFF4A4458};
+    private static final int[] SOUL_LEVEL = {0, 1, 2, 3, 4, 5, 7, 9};
 
     public final World world;
     private final Store store;
@@ -43,7 +43,7 @@ public final class Game implements World.Listener {
     private boolean newBest;
     private int best, bestScore, totalBells;
     public boolean musicOn, sfxOn, vibOn, showFps;
-    private int scarf;
+    private int soul;
 
     /** 宿主量到的帧率和最慢一帧（毫秒），只在打开“帧率”时显示 */
     public float fps, worstMs;
@@ -69,8 +69,8 @@ public final class Game implements World.Listener {
         sfxOn = store.get("sfx", 1) == 1;
         vibOn = store.get("vib", 1) == 1;
         showFps = store.get("fps", 0) == 1;
-        scarf = store.get("scarf", 0) % SCARF.length;
-        scene.rig.scarfColor = SCARF[scarf];
+        soul = store.get("soul", 0) % SOUL.length;
+        scene.rig.soulColor = SOUL[soul];
         toTitle();
     }
 
@@ -211,15 +211,15 @@ public final class Game implements World.Listener {
                 store.put("fps", showFps ? 1 : 0);
                 screenT = Math.min(screenT, 0.3f);
                 break;
-            case B_SCARF: {
+            case B_SOUL: {
                 int lv = world.missions.level();
-                int n = scarf;
+                int n = soul;
                 do {
-                    n = (n + 1) % SCARF.length;
-                } while (SCARF_LEVEL[n] > lv);
-                scarf = n;
-                scene.rig.scarfColor = SCARF[n];
-                store.put("scarf", n);
+                    n = (n + 1) % SOUL.length;
+                } while (SOUL_LEVEL[n] > lv);
+                soul = n;
+                scene.rig.soulColor = SOUL[n];
+                store.put("soul", n);
                 break;
             }
             default:
@@ -326,7 +326,7 @@ public final class Game implements World.Listener {
             case World.E_LAND:
                 scene.rig.land(arg);
                 if (arg > 250) scene.cam.impact(Math.min(300, (arg - 250) * 0.3f));
-                if (arg > 850) scene.splash(p.x, p.y - 4, Math.min(1.1f, arg / 1500f), Col.a(scene.ink(), 0.45f));
+                if (arg > 850) scene.splash(p.x, p.y - 8, Math.min(1.1f, arg / 1500f), 0xFFFFFFFF);
                 host.sfx(S_LAND, Math.min(1, 0.25f + arg / 1400f), 1);
                 break;
             case World.E_PERFECT:
@@ -338,7 +338,7 @@ public final class Game implements World.Listener {
                     slow(0.34f, 0.55f);
                     scene.cam.punch(1.1f);
                 }
-                scene.splash(p.x, p.y - 36, 0.7f + 0.18f * Math.min(3, arg), Col.a(0xFFC63A2B, 0.5f));
+                scene.splash(p.x, p.y - 46, 0.6f + 0.16f * Math.min(3, arg), 0xFFFFE665);
                 host.sfx(S_FLIP, 0.8f, 1 + 0.12f * Math.min(4, arg - 1));
                 host.haptic(1);
                 break;
@@ -353,7 +353,7 @@ public final class Game implements World.Listener {
                 slow(0.55f, 0.45f);
                 scene.cam.punch(1.6f);
                 scene.cam.impact(190);
-                scene.splash(p.x + 10, p.y - 26, 1.5f, Col.a(scene.ink(), 0.62f));
+                scene.splash(p.x + 26, p.y - 30, 0.85f, 0xFFFF8A6A);
                 host.sfx(S_CRASH, 1, 1);
                 host.haptic(2);
                 break;
@@ -362,15 +362,15 @@ public final class Game implements World.Listener {
                     hitStop = 0.05f;
                     scene.cam.punch(0.9f);
                 }
-                scene.splash(p.x + 34, p.y - 30, arg == Entity.CABIN ? 1.8f : 0.75f,
-                        Col.a(arg == Entity.SNOWMAN ? 0xFF6E7A90 : arg == Entity.ROCK ? scene.ink() : 0xFF6A3E22, 0.55f));
+                scene.splash(p.x + 34, p.y - 30, arg == Entity.CABIN ? 1.5f : 0.7f,
+                        arg == Entity.SNOWMAN ? 0xFFFFFFFF : arg == Entity.ROCK ? 0xFFDCE6F8 : 0xFFFFD08A);
                 host.sfx(S_SMASH, 0.8f, arg == Entity.SNOWMAN ? 1.4f : arg == Entity.CABIN ? 0.75f : 1);
                 host.haptic(arg == Entity.CABIN ? 2 : 1);
                 break;
             case World.E_MOUNT:
                 scene.rig.mount();
                 scene.cam.punch(1.0f);
-                scene.splash(p.x, p.y - 34, 1.3f, Col.a(0xFFC63A2B, 0.4f));
+                scene.splash(p.x, p.y - 44, 1.1f, 0xFFFFE665);
                 host.sfx(S_MOUNT, 0.9f, 1);
                 host.haptic(1);
                 break;
@@ -381,7 +381,7 @@ public final class Game implements World.Listener {
                 break;
             case World.E_BOOST:
                 scene.cam.punch(-1.4f);
-                scene.splash(p.x, p.y - 36, 1.6f, Col.a(0xFFD99A2B, 0.6f));
+                scene.splash(p.x, p.y - 44, 1.4f, 0xFFFFC93D);
                 host.sfx(S_BOOST, 1, 1);
                 host.haptic(2);
                 break;
@@ -389,7 +389,7 @@ public final class Game implements World.Listener {
                 hitStop = 0.065f;
                 scene.cam.impact(420);
                 scene.cam.punch(0.9f);
-                scene.splash(p.x, p.y - 6, 2.0f, Col.a(scene.ink(), 0.55f));
+                scene.splash(p.x, p.y - 8, 1.7f, 0xFFFFFFFF);
                 host.sfx(S_STOMP, 1, 1);
                 host.haptic(2);
                 break;
@@ -402,12 +402,12 @@ public final class Game implements World.Listener {
                 host.music(0);
                 break;
             case World.E_SHIELD:
-                scene.splash(p.x, p.y - 36, 1.4f, Col.a(0xFF2E6F8E, 0.55f));
+                scene.splash(p.x, p.y - 44, 1.2f, 0xFF8FE3FF);
                 host.sfx(S_SHIELD, 0.9f, 1);
                 host.haptic(2);
                 break;
             case World.E_POWER:
-                scene.splash(p.x, p.y - 36, 0.9f, Col.a(0xFFC63A2B, 0.4f));
+                scene.splash(p.x, p.y - 44, 0.75f, 0xFFFFF09A);
                 host.sfx(S_POWER, 0.9f, 1);
                 host.haptic(0);
                 break;
@@ -560,7 +560,7 @@ public final class Game implements World.Listener {
             g.text(name.substring(i, i + 1), tx, 138 + i * 92 + (1 - a) * 14, 84, Col.a(fg, a), Gfx.CENTER, true);
         }
         seal(g, tx + 80, 520, "顺风", 25, Math.max(0, Math.min(1, screenT * 2 - 1.6f)));
-        String sub = "雪山邮差下坡记";
+        String sub = "虚空领主下山记";
         for (int i = 0; i < sub.length(); i++) {
             text(g, sub.substring(i, i + 1), tx + 80, 118 + i * 30, 22, Col.a(soft, in), Gfx.CENTER, false);
         }
@@ -588,12 +588,12 @@ public final class Game implements World.Listener {
         float bx = r - 236;
         assets.glow.at(g, r - 150, 668, 0, 6.6f, 1.8f, Col.a(paper, 0.9f * in));
         toggles(g, bx, ty, false);
-        // 围巾颜色
+        // 魂火颜色
         float sx = bx - 100;
-        g.circle(sx, 668, 15, SCARF[scarf]);
+        g.circle(sx, 668, 15, SOUL[soul]);
         g.stroke(circle(sx, 668, 20), 1.6f, Col.a(fg, 0.6f));
-        text(g, "围巾", sx - 30, 677, 24, soft, Gfx.RIGHT, false);
-        button(sx - 96, 628, sx + 36, 710, B_SCARF);
+        text(g, "魂火", sx - 30, 677, 24, soft, Gfx.RIGHT, false);
+        button(sx - 96, 628, sx + 36, 710, B_SOUL);
     }
 
     private Shape circle(float x, float y, float r) {

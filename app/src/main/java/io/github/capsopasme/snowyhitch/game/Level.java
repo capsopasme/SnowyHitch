@@ -3,8 +3,9 @@ package io.github.capsopasme.snowyhitch.game;
 import java.util.ArrayList;
 
 /**
- * 关卡生成：把一段段地形（缓坡、跳台、陡坡、冰裂缝……）接在一起，顺手摆放物件。
- * 每段首尾的坡度都等于基准坡度，所以接缝永远是平滑的。
+ * 关卡生成：把一段段地形（缓坡、跳台、断崖、连阶、冰裂缝……）接在一起，顺手摆放物件。
+ * 每段首尾的坡度都等于基准坡度，所以接缝永远是平滑的；落差只向下。
+ * 跳跃路线上的铃铛不在这里定位置，而是登记起点，由 World 按飞行物理推算。
  */
 final class Level {
     static final double BASE = 0.27; // 基准下坡
@@ -12,6 +13,7 @@ final class Level {
 
     private final Terrain ter;
     private final ArrayList<Entity> list;
+    private final ArrayList<double[]> arcs; // 待撒铃铛的轨迹 {起点 x, 1 起跳 / 0 直接冲出}
     private final Rng rng;
 
     private double nextMountX, nextPowerX, lastHazardX;
@@ -19,21 +21,23 @@ final class Level {
     private int lastMount = -1;
     private int chunks;
 
-    Level(Terrain ter, ArrayList<Entity> list, Rng rng) {
+    Level(Terrain ter, ArrayList<Entity> list, ArrayList<double[]> arcs, Rng rng) {
         this.ter = ter;
         this.list = list;
+        this.arcs = arcs;
         this.rng = rng;
     }
 
     void reset() {
         ter.reset();
         list.clear();
+        arcs.clear();
         lastChunk = -1;
         lastMount = -1;
         chunks = 0;
         nextMountX = 2600;
         nextPowerX = 9000;
-        lastHazardX = 2800; // 开局先给一段安全距离
+        lastHazardX = 4200; // 开局先给一段安全距离
         // 出发台：先平一点，再进入下坡
         double y = 0;
         for (double x = 0; x <= 1600; x += Terrain.DX) {
@@ -41,7 +45,6 @@ final class Level {
             ter.push(y, false);
             y += s * Terrain.DX;
         }
-        arc(1750, 6, 56, 60);
     }
 
     private static double smooth(double t) {
@@ -83,39 +86,59 @@ final class Level {
         return ter.endX() / UNITS_PER_M;
     }
 
+    /** 垂直落差：台面走到头，直接掉下去 h */
+    private double step(double h) {
+        double x = ter.endX() + Terrain.DX;
+        ter.drop(ter.endY() + BASE * Terrain.DX + h);
+        return x;
+    }
+
+    private void jumpArc(double x) {
+        arcs.add(new double[]{x, 1});
+    }
+
+    private void fallArc(double x) {
+        arcs.add(new double[]{x, 0});
+    }
+
+    private static final int ROLLS = 0, KICKER = 1, CABINS = 2, ROPE = 3, ROCKS = 4, SNOWMEN = 5, STEEP = 6,
+            CREVASSE = 7, CLIFF = 8, TERRACES = 9, BIG_DROP = 10;
+    private static final int[] WEIGHT = {14, 10, 10, 9, 11, 7, 6, 8, 11, 7, 7};
+
+    private int pick(double m) {
+        int type;
+        do {
+            int roll = rng.i(100);
+            for (type = 0; type < WEIGHT.length - 1 && roll >= WEIGHT[type]; type++) roll -= WEIGHT[type];
+        } while (type == lastChunk || (type == CREVASSE && m < 450) || (type == CABINS && chunks < 3)
+                || (type == BIG_DROP && m < 120));
+        return type;
+    }
+
     private void chunk() {
         chunks++;
         double m = meters();
         double hard = Math.min(1, m / 3000);
-        int type;
-        do {
-            int roll = rng.i(100);
-            if (roll < 24) type = 0;          // 起伏
-            else if (roll < 40) type = 1;     // 跳台
-            else if (roll < 52) type = 2;     // 小木屋
-            else if (roll < 63) type = 3;     // 彩旗索
-            else if (roll < 76) type = 4;     // 乱石
-            else if (roll < 85) type = 5;     // 雪人阵
-            else if (roll < 92) type = 6;     // 陡坡
-            else type = 7;                    // 冰裂缝
-        } while (type == lastChunk || (type == 7 && m < 450) || (type == 2 && chunks < 3));
+        // 开局固定先来一段连阶和一处断崖，落差感一上来就有
+        int type = chunks == 1 ? TERRACES : chunks == 2 ? CLIFF : pick(m);
         lastChunk = type;
 
         switch (type) {
-            case 0: {
-                double len = rng.range(800, 1300);
-                double amp = rng.range(40, 90) * (rng.chance(0.5f) ? 1 : -1);
+            case ROLLS: {
+                double len = rng.range(900, 1400);
+                double amp = rng.range(70, 140) * (rng.chance(0.5f) ? 1 : -1);
                 double x0 = roll(len, amp);
-                if (rng.chance(0.55f + 0.4f * (float) hard)) hazard(x0 + len * rng.range(0.55f, 0.8f), hard);
-                if (rng.chance((float) hard * 0.6f)) hazard(x0 + len * 0.22f, hard);
-                if (rng.chance(0.6f)) row(x0 + len * 0.15, 7, 55, 48);
+                // amp < 0 是一个鼓包，在坡顶起跳正好
+                if (amp < 0) jumpArc(x0 + len * 0.46);
+                else if (rng.chance(0.6f)) row(x0 + len * 0.15, 7, 55, 48);
+                if (rng.chance(0.45f + 0.4f * (float) hard)) hazard(x0 + len * rng.range(0.7f, 0.85f), hard);
                 break;
             }
-            case 1: {
+            case KICKER: {
                 double x0 = segment(260, 0, null);
-                double h = rng.range(70, 105);
+                double h = rng.range(80, 120);
                 // 缓缓翘起，到唇口后急落
-                double x1 = segment(620, rng.range(30, 90), t -> {
+                double x1 = segment(620, rng.range(60, 130), t -> {
                     if (t < 0.55) {
                         double u = t / 0.55;
                         return -h * u * u;
@@ -123,13 +146,13 @@ final class Level {
                     if (t < 0.75) return -h + (h + 40) * smooth((t - 0.55) / 0.2);
                     return 40 * (1 - smooth((t - 0.75) / 0.25));
                 });
-                arc(x1 + 330, 9, 58, 150);
-                if (rng.chance(0.35f * (float) hard + 0.15f)) rock(x1 + 450, 24);
-                segment(600, 0, null);
-                lastHazardX = x0 + 1100;
+                jumpArc(x1 + 320);
+                if (rng.chance(0.3f * (float) hard + 0.1f)) rock(x1 + 560, 24);
+                segment(700, 0, null);
+                lastHazardX = x0 + 1200;
                 break;
             }
-            case 2: {
+            case CABINS: {
                 int houses = rng.chance(0.35f + 0.3f * (float) hard) ? 2 : 1;
                 segment(200, 0, null);
                 for (int k = 0; k < houses; k++) {
@@ -139,8 +162,8 @@ final class Level {
                     c.r = rng.range(120, 140);
                     c.seed = rng.f();
                     list.add(c);
-                    arc(x0 + 160, 4, 55, 130);
-                    for (double bx = c.x + 40; bx < c.x2 - 20; bx += 60) {
+                    jumpArc(x0 + 110);
+                    for (double bx = c.x + 150; bx < c.x2 - 20; bx += 60) {
                         bell(bx, ter.y(bx) - c.roofHeight(bx) - 52);
                     }
                     lastHazardX = c.x2;
@@ -148,7 +171,7 @@ final class Level {
                 segment(300, 0, null);
                 break;
             }
-            case 3: {
+            case ROPE: {
                 double x0 = segment(1500, 0, t -> 50 * 0.5 * (1 - Math.cos(2 * Math.PI * t)));
                 Entity f = new Entity(Entity.FLAGS, x0 + 260, 0);
                 f.x2 = x0 + rng.range(1100, 1350);
@@ -161,18 +184,18 @@ final class Level {
                 lastHazardX = x0 + 1300;
                 break;
             }
-            case 4: {
+            case ROCKS: {
                 int n = 2 + (rng.chance((float) hard) ? 1 : 0);
                 segment(200, 0, null);
-                double x0 = segment(560 * n + 300, 0, null);
+                double x0 = segment(620 * n + 300, 0, null);
                 for (int i = 0; i < n; i++) {
-                    double rx = x0 + 200 + i * 560 + rng.range(-40, 80);
+                    double rx = x0 + 280 + i * 620 + rng.range(-30, 60);
                     hazard(rx, hard);
-                    if (rng.chance(0.5f)) arc(rx - 130, 6, 52, 96);
+                    if (rng.chance(0.65f)) jumpArc(rx - 250);
                 }
                 break;
             }
-            case 5: {
+            case SNOWMEN: {
                 double x0 = segment(1100, 0, t -> 30 * Math.sin(2 * Math.PI * t));
                 int n = 3 + rng.i(3);
                 for (int i = 0; i < n; i++) {
@@ -185,24 +208,59 @@ final class Level {
                 row(x0 + 260, 8, 70, 120);
                 break;
             }
-            case 6: {
-                double x0 = segment(1300, rng.range(260, 420), null);
-                row(x0 + 300, 12, 60, 46);
+            case STEEP: {
+                double x0 = segment(1300, rng.range(360, 560), null);
+                row(x0 + 300, 8, 60, 46);
+                jumpArc(x0 + 800);
                 segment(400, 0, null);
                 lastHazardX = x0 + 1300;
                 break;
             }
-            default: {
+            case CREVASSE: {
                 segment(300, 0, null);
                 double x0 = segment(520, 0, t -> -95 * t * t);
-                double lipY = ter.endY();
                 double w = rng.range(190, 240 + (float) hard * 80);
                 double drop = w * BASE + 130;
                 void_(w, drop);
                 // 对岸接回基准坡
                 segment(900, 0, null);
-                arc(x0 + 470, 8, (float) ((w + 120) / 7), 130);
+                jumpArc(x0 + 480);
                 lastHazardX = x0 + 520 + w + 500;
+                break;
+            }
+            case CLIFF: {
+                segment(chunks == 2 ? 200 : 360, 0, null);
+                double edge = step(rng.range(130, 250));
+                segment(760, 0, null);
+                if (rng.chance(0.5f)) jumpArc(edge - 40);
+                else fallArc(edge);
+                lastHazardX = edge + 620;
+                break;
+            }
+            case TERRACES: {
+                segment(chunks == 1 ? 120 : 260, 0, null);
+                int n = 3 + rng.i(2);
+                double first = 0;
+                for (int i = 0; i < n; i++) {
+                    double edge = step(rng.range(55, 95));
+                    if (i == 0) first = edge;
+                    segment(rng.range(230, 320), 0, null);
+                }
+                // 在第一级起跳能一口气飞过好几阶
+                jumpArc(first - 30);
+                segment(520, 0, null);
+                lastHazardX = ter.endX() - 200;
+                break;
+            }
+            default: { // BIG_DROP：长坡翘起的大跳台，接一道深崖
+                segment(200, 0, null);
+                double h = rng.range(90, 130);
+                segment(420, 40, t -> -h * t * t);
+                double edge = step(rng.range(220, 340) - h * 0.5);
+                segment(1100, rng.range(40, 100), null);
+                fallArc(edge);
+                if (rng.chance(0.5f)) row(edge + 800, 6, 56, 46);
+                lastHazardX = edge + 850;
                 break;
             }
         }
@@ -242,7 +300,7 @@ final class Level {
     private double findFree(double x) {
         for (int k = 0; k < 8; k++) {
             double px = x - k * 90;
-            boolean ok = !ter.gap(px) && !ter.gap(px - 100) && !ter.gap(px + 100);
+            boolean ok = !ter.gap(px) && !ter.gap(px - 100) && !ter.gap(px + 100) && ter.ledge(px - 160, px + 200) < 0;
             for (Entity e : list) {
                 if (!ok) break;
                 if (e.type == Entity.BELL || e.type == Entity.FLAGS) continue;
@@ -286,14 +344,6 @@ final class Level {
         for (int i = 0; i < n; i++) {
             double bx = x + i * step;
             bell(bx, ter.y(bx) - height);
-        }
-    }
-
-    /** 拱形铃铛串，引导起跳 */
-    private void arc(double x, int n, double step, double height) {
-        for (int i = 0; i < n; i++) {
-            double bx = x + i * step;
-            bell(bx, ter.y(bx) - 44 - height * Math.sin(Math.PI * i / (n - 1.0)));
         }
     }
 }

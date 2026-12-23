@@ -68,6 +68,12 @@ final class RecordGfx implements Gfx {
         if (id != null) return id;
         id = ids.size();
         ids.put(t, id);
+        if (t.file != null) {
+            op(20);
+            num(id);
+            str(t.file);
+            return id;
+        }
         op(18);
         num(id);
         num(t.w);
@@ -157,6 +163,16 @@ final class RecordGfx implements Gfx {
         op(12);
         num(id);
         floats(l, top, r, b);
+        num(c);
+    }
+
+    public void mesh(Tex t, int nx, int ny, float[] xy, int c) {
+        int id = tex(t);
+        op(21);
+        num(id);
+        num(nx);
+        num(ny);
+        for (int i = 0; i < (nx + 1) * (ny + 1) * 2; i++) floats(xy[i]);
         num(c);
     }
 
